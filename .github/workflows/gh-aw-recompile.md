@@ -220,7 +220,7 @@ safe-outputs:
 
 # Daily compiler maintenance
 
-This repository-hosted agentic workflow owns the existing `gh-aw-recompile` identity and runs daily. Its independent `recompile` job has no activation or detection dependency: it can refresh a blocked compiler even when the agentic runtime cannot start. Agent activation waits for that bootstrap, so recovery observes the published head rather than racing a push. This workflow owns only compiler release reconciliation and compiler-upgrade hold recovery. Generic dependency/tool recovery and the native Dependabot lifecycle belong exclusively to `dependency-maintenance`. Genuine compiler, API, validation and agent runtime failures remain failed Actions runs for external alerting; neither ordinary no-ops nor failures create issues.
+This repository-hosted agentic workflow owns the existing `gh-aw-recompile` identity and runs daily. Its independent `recompile` job has no activation or detection dependency: it can refresh a blocked compiler even when the agentic runtime cannot start. Agent activation waits for that bootstrap, so recovery observes the published head rather than racing a push. This workflow owns only compiler release reconciliation and compiler-upgrade hold recovery. Generic dependency/tool recovery and direct dependency proposals belong exclusively to `dependency-maintenance`. Genuine compiler, API, validation and agent runtime failures remain failed Actions runs for external alerting; neither ordinary no-ops nor failures create issues.
 
 ## Version-aware bootstrap
 

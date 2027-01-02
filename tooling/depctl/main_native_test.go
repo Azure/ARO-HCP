@@ -17,9 +17,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,50 +58,7 @@ func nativeCLIGit(t *testing.T, root string, args ...string) string {
 	}
 	return strings.TrimSpace(string(output))
 }
-
-func nativeCLIFixture(t *testing.T, fail bool) ([]string, string) {
-	t.Helper()
-	directory := t.TempDir()
-	root := filepath.Join(directory, "candidate")
-	if err := os.Mkdir(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	writeVersion := func(version string) {
-		nativeCLIWrite(t, filepath.Join(root, "ui/package.json"), `{"name":"fixture","devDependencies":{"prettier":"`+version+`"}}`, 0600)
-		nativeCLIWrite(t, filepath.Join(root, "ui/package-lock.json"), `{"name":"fixture","lockfileVersion":3,"packages":{"":{"name":"fixture","devDependencies":{"prettier":"`+version+`"}},"node_modules/prettier":{"version":"`+version+`"}}}`, 0600)
-	}
-	writeVersion("3.9.9")
-	lint := "\t@printf 'lint consumer output\\n'\n"
-	if fail {
-		lint += "\t@exit 23\n"
-	}
-	nativeCLIWrite(t, filepath.Join(root, "ui/Makefile"), "fmt:\n\t@printf 'format consumer output\\n'\nlint:\n"+lint+"test:\n\t@printf 'test consumer output\\n'\n", 0600)
-	nativeCLIWrite(t, filepath.Join(root, "Makefile"), "verify-yamlfmt:\n\t@printf 'common consumer output\\n'\n", 0600)
-	nativeCLIWrite(t, filepath.Join(root, "config/Makefile"), "detect-change:\n\t@printf 'config consumer output\\n'\n", 0600)
-	nativeCLIGit(t, root, "init", "-b", "main")
-	nativeCLIGit(t, root, "config", "user.name", "Fixture")
-	nativeCLIGit(t, root, "config", "user.email", "fixture@example.test")
-	nativeCLIGit(t, root, "add", ".")
-	nativeCLIGit(t, root, "commit", "-m", "base")
-	base := nativeCLIGit(t, root, "rev-parse", "HEAD")
-	writeVersion("3.9.10")
-	familyHash := sha256.Sum256([]byte("npm:prettier"))
-	group := hex.EncodeToString(familyHash[:12])
-	inventory := `{"repository":"Azure/ARO-HCP","base_sha":"` + base + `","groups":[{"group":"` + group + `","target":"3.9.10","ecosystem":"npm","family":"prettier","blockers":[],"next_action":{"action":"prepare_replacement"},"sources":[{"number":1,"head_sha":"` + strings.Repeat("b", 40) + `","group":"` + group + `","target":"3.9.10","ecosystem":"npm","family":"prettier","intents":[{"ecosystem":"npm","package":"prettier","manifest":"ui/package.json","key":["devDependencies","prettier"],"target":"3.9.10","direct":true,"lock_manifests":["ui/package-lock.json"]}]}]}]}`
-	inventoryPath := filepath.Join(directory, "inventory.json")
-	nativeCLIWrite(t, inventoryPath, inventory, 0600)
-	title, body := filepath.Join(directory, "title.txt"), filepath.Join(directory, "body.txt")
-	nativeCLIWrite(t, title, "chore(deps): update prettier", 0600)
-	nativeCLIWrite(t, body, "Validate the complete fixture consumer.", 0600)
-	bin := filepath.Join(directory, "bin")
-	nativeCLIWrite(t, filepath.Join(bin, "npm"), "#!/bin/sh\nprintf 'npm consumer output\\n'\n", 0700)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	artifacts := filepath.Join(directory, "artifacts")
-	return []string{"dependabot", "native", "validate-candidate", "--repository", "Azure/ARO-HCP", "--repo", root, "--inventory", inventoryPath, "--group", group, "--target", "3.9.10", "--title-file", title, "--body-file", body, "--artifact-dir", artifacts}, artifacts
-}
-
 func nativeCLIProcess(t *testing.T, args []string) ([]byte, []byte, error) {
-	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -153,47 +107,5 @@ func TestGoUpdateCLI(t *testing.T) {
 				t.Fatalf("wanted %s: %v stdout=%s stderr=%s", tc.reason, err, out, stderr)
 			}
 		})
-	}
-}
-
-func TestNativeCandidateCLIStdoutDigest(t *testing.T) {
-	args, artifacts := nativeCLIFixture(t, false)
-	stdout, stderr, err := nativeCLIProcess(t, args)
-	if err != nil || len(stderr) != 0 {
-		t.Fatalf("CLI failed: %v, stderr=%s, stdout=%s", err, stderr, stdout)
-	}
-	var receipt map[string]string
-	if err := json.Unmarshal(stdout, &receipt); err != nil || len(receipt) != 1 {
-		t.Fatalf("stdout is not one digest receipt: %s (%v)", stdout, err)
-	}
-	payload, err := os.ReadFile(filepath.Join(artifacts, "native-replacement-request.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256(payload)
-	if receipt["request_sha256"] != hex.EncodeToString(digest[:]) {
-		t.Fatal("CLI receipt does not identify the prepared artifact")
-	}
-}
-
-func TestNativeCandidateCLIStderrFailure(t *testing.T) {
-	args, artifacts := nativeCLIFixture(t, true)
-	t.Setenv("MAKEFLAGS", "-n")
-	stdout, stderr, err := nativeCLIProcess(t, args)
-	if err == nil || len(stdout) != 0 || len(stderr) == 0 {
-		t.Fatalf("consumer failure did not stay on stderr: %v, stdout=%s, stderr=%s", err, stdout, stderr)
-	}
-	if _, err := os.Stat(filepath.Join(artifacts, "native-replacement-request.json")); !os.IsNotExist(err) {
-		t.Fatalf("failed CLI left a publication artifact: %v", err)
-	}
-	payload, err := os.ReadFile(filepath.Join(artifacts, "native-validation-results.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var results struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(payload, &results); err != nil || results.Status != "failed" {
-		t.Fatalf("missing failed consumer evidence: %s (%v)", payload, err)
 	}
 }

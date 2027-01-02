@@ -8,7 +8,7 @@ executed-command reports are not kept in the repository.
 ## Supported scope
 
 The tools profile is implemented: offline and online pin inventory, planning with
-explicit targets, isolated candidate preparation with native generation,
+explicit targets, isolated candidate preparation with bingo-driven generation,
 baseline and candidate consumer validation, proposal packaging, and read-only
 maintenance investigation.
 
@@ -30,7 +30,6 @@ change and not an implementation detail.
 | tool title prefix | `chore(tools): ` | `internal/policy/tools.go`, `internal/safeoutput` |
 | tool family marker | `<!-- agentic-tool-family: … -->` | `tool-version-updates.md` |
 | security title and label | `fix(deps): ` / `agentic-dependabot` | `dependabot-remediation.md` |
-| native label and marker | `agentic-dependency-upgrade` / `<!-- native-dependabot-maintenance:` | `dependency-maintenance.md`, continuation workflow |
 | hold label | `do-not-merge/hold` | `internal/policy/maintenance.go` |
 | retry-exhaustion hold | `/hold\n\nRevision <sha> was retested N times: holding` from `openshift-merge-bot[bot]` | `internal/policy/maintenance.go` |
 | per-head recovery marker | `gh-aw-recompile:recovery:<sha>` | `internal/policy/maintenance.go` |
@@ -40,7 +39,6 @@ change and not an implementation detail.
 | tool throughput | at most two eligible family attempts, one family prepared per run, one proposal per run, one open owned tool proposal on `main` | `tool-version-updates.md` |
 | security throughput | at most six groups, one proposal per manifest, 20 reconciles plus one repair, 24-hour retest cooldown | `dependabot-remediation.md`, `depctl dependabot guard` |
 | direct Go, npm and Docker proposals | one new family per run, matching `depctl-<ecosystem>-` branch and `<!-- depctl-<ecosystem>: … -->` marker | `dependency-maintenance.md` |
-| native throughput | one family and one lifecycle action per run | `dependency-maintenance.md` |
 | public run evidence | 64 MiB per artifact, 60-second timeout, `finished.json` and `build-log.txt`, manifest published last | `internal/evidence` |
 
 Tool ownership requires the author, head and base repository, base ref and the
@@ -49,7 +47,7 @@ authority. CI evidence requires positive results at the exact current head; a
 missing, pending, old-head, neutral or skipped result is never positive.
 
 The compiler workflow owns only compiler release reconciliation and compiler-PR
-recovery. `dependency-maintenance.md` owns native Dependabot replacements and
+recovery. `dependency-maintenance.md` owns direct dependency proposals and
 non-compiler PR recovery. Both preserve existing per-head recovery markers;
 moving a workflow does not renew a retry budget.
 
@@ -83,8 +81,9 @@ until that phase is reviewed.
 - Resume and restart recovery after an interrupted phase are not implemented. An
   interrupted run reports `interrupted` and requires reconciliation against
   remote truth.
-- Native Dependabot candidate preparation and publication and image profiles are
-  not ported; shared hold, CI and compiler recovery policy is implemented in Go.
+- The native Dependabot takeover is retired; direct dependency proposals publish
+  through the robot pipeline. Shared hold, CI and compiler recovery policy is
+  implemented in Go.
 - Bounded repair has no provider; the phase reports `repair-required`.
 - Docker replacement is limited to exact-pin base-image digest updates. Runtime upgrades and floating tag rewrites remain unsupported.
 

@@ -1,5 +1,5 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"94ca623c21df85f9d308882bb0c18c8202772d0a7aa1cbe6b292cabd5e3f78b3","body_hash":"94968c68fc080f05d7b8bf555a731bfd646eaafd40c8fe8cb2fa3420274b6dd3","compiler_version":"v1.4.8","strict":true,"agent_id":"copilot","agent_model":"sonnet","engine_versions":{"copilot":"1.0.115"}}
-# gh-aw-manifest: {"version":1,"secrets":["DEPENDABOT_APP_CLIENT_ID","DEPENDABOT_APP_PRIVATE_KEY","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"3d3c42e5aac5ba805825da76410c181273ba90b1"},{"repo":"actions/create-github-app-token","sha":"acaece7d8da19e4b5d04e168913c70a76932682e","version":"v3.5.0"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-go","sha":"d8cbb8045d7f43706b9177cceb36c1f91a6644d5","version":"d8cbb8045d7f43706b9177cceb36c1f91a6644d5"},{"repo":"actions/setup-node","sha":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce","version":"v7.2.0"},{"repo":"actions/setup-python","sha":"6d4fd22b20465ccc0f7354476588e8df7c9ca0e0","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"77d9990c6365a3aec005be071518ac236abafce5","version":"v1.4.8"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23","digest":"sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23@sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23","digest":"sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23@sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.23","digest":"sha256:6f2f20fd32a507c687756664bdfc6a4e3fb49d75e6b3c6422c9e6542c35f9d06","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.23@sha256:6f2f20fd32a507c687756664bdfc6a4e3fb49d75e6b3c6422c9e6542c35f9d06"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23","digest":"sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23@sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.17","digest":"sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"},{"image":"ghcr.io/github/github-mcp-server:v2.3.0","digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6","pinned_image":"ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"}],"mcp_servers":[{"name":"safeoutputs","tools":["native_action","native_replacement","noop","recover_owned_pr","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"14ba41178a91b10b7de6":{"name":"Agentic Workflows"}}}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"565eeccb3f78f25ae19bdf4505fcd3ef9c9715fea50a2588c27b1f62de1c4a63","body_hash":"69e9c6b002661f25e9769353d0ee3a25c0cc44e443d461f6f0eed437303e387c","compiler_version":"v1.4.8","strict":true,"agent_id":"copilot","agent_model":"sonnet","engine_versions":{"copilot":"1.0.115"}}
+# gh-aw-manifest: {"version":1,"secrets":["DEPENDABOT_APP_CLIENT_ID","DEPENDABOT_APP_PRIVATE_KEY","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/create-github-app-token","sha":"acaece7d8da19e4b5d04e168913c70a76932682e","version":"v3.5.0"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-go","sha":"d8cbb8045d7f43706b9177cceb36c1f91a6644d5","version":"v7.1.0"},{"repo":"actions/setup-node","sha":"8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce","version":"v7.2.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"77d9990c6365a3aec005be071518ac236abafce5","version":"v1.4.8"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23","digest":"sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.23@sha256:eadd6294db82f613ec5be5a5c281c7ca9860aed389b4ce9cd61a7e635d156709"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23","digest":"sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.23@sha256:d108c634a496c11cc62f579b0e05ef47295e91ae97cfeec9ae6b9798dfdc0347"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.23","digest":"sha256:6f2f20fd32a507c687756664bdfc6a4e3fb49d75e6b3c6422c9e6542c35f9d06","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.23@sha256:6f2f20fd32a507c687756664bdfc6a4e3fb49d75e6b3c6422c9e6542c35f9d06"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23","digest":"sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.23@sha256:b19f240211cbdeee913165252b91078a5dd1118c25292365ef5dea343adcc6f2"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.17","digest":"sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"},{"image":"ghcr.io/github/github-mcp-server:v2.3.0","digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6","pinned_image":"ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"}],"mcp_servers":[{"name":"safeoutputs","tools":["noop","recover_owned_pr","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"14ba41178a91b10b7de6":{"name":"Agentic Workflows"}}}
 # This file was automatically generated by gh-aw (v1.4.8). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
 #    ___                   _   _
@@ -37,15 +37,12 @@
 #   - GITHUB_TOKEN
 #
 # Custom actions used:
-#   - actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 #   - actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 #   - actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
 #   - actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
 #   - actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-#   - actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
 #   - actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
 #   - actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-#   - actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
 #   - actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
 #   - github/gh-aw-actions/setup@77d9990c6365a3aec005be071518ac236abafce5 # v1.4.8
 #
@@ -311,7 +308,7 @@ jobs:
             <system>
           GH_AW_PROMPT_CONTENT_0001: |
             <safe-output-tools>
-            Tools: report_missing_tool, report_missing_data, report_incomplete, noop(max:2), native_action, native_replacement, recover_owned_pr
+            Tools: report_missing_tool, report_missing_data, report_incomplete, noop(max:2), recover_owned_pr
           GH_AW_PROMPT_CONTENT_0002: |
             </safe-output-tools>
           GH_AW_PROMPT_CONTENT_0003: "<github-context>\n{{#if __GH_AW_GITHUB_ACTOR__ }}\n- **actor**: __GH_AW_GITHUB_ACTOR__\n{{/if}}\n{{#if __GH_AW_GITHUB_REPOSITORY__ }}\n- **repository**: __GH_AW_GITHUB_REPOSITORY__\n{{/if}}\n{{#if __GH_AW_GITHUB_WORKSPACE__ }}\n- **workspace**: __GH_AW_GITHUB_WORKSPACE__\n{{/if}}\n{{#if __GH_AW_EXPR_7C248226__ }}\n- **issue-number**: #__GH_AW_EXPR_7C248226__\n{{/if}}\n{{#if __GH_AW_EXPR_0FB38B2A__ }}\n- Issue planning status context is available from the triggering event or inherited workflow context.\n- Status events may be repeated, stale, or out of order. Fetch the issue before acting on its latest status; do not infer deduplication from this context.\n- Issue search supports status qualifiers but may omit status details. Hydrate matches with `issue_read` (`get`) when status details are needed; never infer returned status from the search qualifier.\n{{/if}}\n{{#if __GH_AW_EXPR_C19C384F__ }}\n- **discussion-number**: #__GH_AW_EXPR_C19C384F__\n{{/if}}\n{{#if __GH_AW_EXPR_76DF9333__ }}\n- **pull-request-number**: #__GH_AW_EXPR_76DF9333__\n{{/if}}\n{{#if __GH_AW_EXPR_77C1A4D2__ }}\n- **comment-id**: __GH_AW_EXPR_77C1A4D2__\n{{/if}}\n{{#if __GH_AW_GITHUB_RUN_ID__ }}\n- **workflow-run-id**: __GH_AW_GITHUB_RUN_ID__\n{{/if}}\n</github-context>\n\n"
@@ -616,12 +613,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Install sandbox workflow validation
-        run: python3 -m pip install --disable-pip-version-check yamllint==1.38.0
       - name: Set up sandbox Go from go.work
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -635,10 +626,6 @@ jobs:
         with:
           node-version: lts/*
       - env:
-          GH_TOKEN: ${{ github.token }}
-        name: Install the repository-pinned workflow compiler
-        run: "set -euo pipefail\nversion=$(\"$DEPCTL_BINARY\" maintenance compiler-versions --ref HEAD | jq -er 'select(length == 1) | .[0]')\n[[ \"$version\" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\ndirectory=\"$RUNNER_TEMP/native-gh-aw\"\nmkdir -p \"$directory\"\ngh release download \"$version\" --repo github/gh-aw --pattern linux-amd64 --dir \"$directory\"\ndigest=$(gh api \"repos/github/gh-aw/releases/tags/$version\" --jq '.assets[] | select(.name == \"linux-amd64\") | .digest')\n[[ \"$digest\" =~ ^sha256:[0-9a-f]{64}$ ]]\nprintf '%s  %s\\n' \"${digest#sha256:}\" \"$directory/linux-amd64\" | sha256sum -c -\ninstall -m 0755 \"$directory/linux-amd64\" \"$(git rev-parse --git-path native-gh-aw)\"\n"
-      - env:
           CI_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -646,12 +633,6 @@ jobs:
         run: |
           set -euo pipefail
           "$DEPCTL_BINARY" maintenance inventory --repository "$REPO" --kind non-compiler --output agentic-maintenance-inventory.json
-      - env:
-          CI_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        name: Inventory native Dependabot groups and verified robot replacements
-        run: "set -euo pipefail\n\"$DEPCTL_BINARY\" dependabot native inventory --repository \"$REPO\" > native-maintenance-inventory.json\nprintf '%s\\n' /agentic-maintenance-inventory.json /native-maintenance-inventory.json >> .git/info/exclude\n"
       - id: dispatch-token
         name: Mint PR-comment token for pipeline dispatch
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -717,7 +698,7 @@ jobs:
         env:
           GH_AW_FILE_ROOT: "${{ runner.temp }}/gh-aw"
           GH_AW_FILE_CONFIG: "{\"files\":[{\"path\":\"safeoutputs/config.json\",\"content_env\":\"GH_AW_SAFE_OUTPUTS_CONFIG\"}]}"
-          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"native-action\":{\"description\":\"Apply one verified native admission, bounded recovery, green release or merged-coverage cleanup\",\"inputs\":{\"request\":{\"default\":null,\"description\":\"JSON object with number, expected_head_sha, action (admit, recover-retry, release-hold or close-superseded), optional evidence and replacement_pr\",\"required\":true,\"type\":\"string\"}},\"max\":1,\"supports_dependencies\":false},\"native-replacement\":{\"description\":\"Publish or fast-forward one validated native Dependabot family replacement, without executing candidate code\",\"inputs\":{\"request_sha256\":{\"default\":null,\"description\":\"SHA-256 of the complete native replacement request artifact produced by depctl candidate validation\",\"required\":true,\"type\":\"string\"}},\"max\":1,\"supports_dependencies\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"recover-owned-pr\":{\"description\":\"Release a green automatic hold or request one evidenced unchanged-head transient-failure recovery\",\"inputs\":{\"action\":{\"default\":null,\"description\":\"Green CI release or one justified transient failure recovery\",\"options\":[\"release-hold\",\"recover-retry\"],\"required\":true,\"type\":\"choice\"},\"evidence\":{\"default\":null,\"description\":\"Diagnosed transient cause with current failing run and comparison run links, without commands\",\"required\":false,\"type\":\"string\"},\"expected_head_sha\":{\"default\":null,\"description\":\"Exact current head SHA from the inventory\",\"required\":true,\"type\":\"string\"},\"pull_request_number\":{\"default\":null,\"description\":\"Exact owned PR number from the inventory\",\"required\":true,\"type\":\"string\"}},\"max\":1,\"supports_dependencies\":false},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
+          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"recover-owned-pr\":{\"description\":\"Release a green automatic hold or request one evidenced unchanged-head transient-failure recovery\",\"inputs\":{\"action\":{\"default\":null,\"description\":\"Green CI release or one justified transient failure recovery\",\"options\":[\"release-hold\",\"recover-retry\"],\"required\":true,\"type\":\"choice\"},\"evidence\":{\"default\":null,\"description\":\"Diagnosed transient cause with current failing run and comparison run links, without commands\",\"required\":false,\"type\":\"string\"},\"expected_head_sha\":{\"default\":null,\"description\":\"Exact current head SHA from the inventory\",\"required\":true,\"type\":\"string\"},\"pull_request_number\":{\"default\":null,\"description\":\"Exact owned PR number from the inventory\",\"required\":true,\"type\":\"string\"}},\"max\":1,\"supports_dependencies\":false},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
         with:
           script: |
             const path = require('path');
@@ -733,40 +714,6 @@ jobs:
               "description_suffixes": {},
               "repo_params": {},
               "dynamic_tools": [
-                {
-                  "description": "Apply one verified native admission, bounded recovery, green release or merged-coverage cleanup",
-                  "inputSchema": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "request": {
-                        "description": "JSON object with number, expected_head_sha, action (admit, recover-retry, release-hold or close-superseded), optional evidence and replacement_pr",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "request"
-                    ],
-                    "type": "object"
-                  },
-                  "name": "native_action"
-                },
-                {
-                  "description": "Publish or fast-forward one validated native Dependabot family replacement, without executing candidate code",
-                  "inputSchema": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "request_sha256": {
-                        "description": "SHA-256 of the complete native replacement request artifact produced by depctl candidate validation",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "request_sha256"
-                    ],
-                    "type": "object"
-                  },
-                  "name": "native_replacement"
-                },
                 {
                   "description": "Release a green automatic hold or request one evidenced unchanged-head transient-failure recovery",
                   "inputSchema": {
@@ -1354,7 +1301,7 @@ jobs:
           GH_AW_OBJECT_PACK_MAX_OBJECTS: ${{ vars.GH_AW_OBJECT_PACK_MAX_OBJECTS }}
           GH_AW_OBJECT_PACK_TIMEOUT_MS: ${{ vars.GH_AW_OBJECT_PACK_TIMEOUT_MS }}
           GH_AW_OBJECT_PACK_FETCH_DEPTHS: ${{ vars.GH_AW_OBJECT_PACK_FETCH_DEPTHS }}
-          GH_AW_RECOVERY_ADDITIONAL_ROOTS: '["/tmp/gh-aw/aw-prompts/prompt.txt","/tmp/gh-aw/agent_execution.json","/tmp/gh-aw/agent_execution_exit_code.txt","/tmp/gh-aw/agent-session.jsonl","/tmp/gh-aw/agent-errors.jsonl","/tmp/gh-aw/aw-prompts/user.txt","/tmp/gh-aw/aw-prompts/system.txt","/tmp/gh-aw/skill_inventory.json","/tmp/gh-aw/sandbox/agent/logs/","/tmp/gh-aw/redacted-urls.log","/tmp/gh-aw/mcp-logs/","/tmp/gh-aw/agent_usage.json","/tmp/gh-aw/runtime/aw_info.json","/tmp/gh-aw/agent_usage.jsonl","/tmp/gh-aw/agent/model-endpoint-mismatch.json","/tmp/gh-aw/agent/model-resolution.json","/tmp/gh-aw/agent-stdio.log","/tmp/gh-aw/agent/harness_retry.json","/tmp/gh-aw/pre-agent-audit.txt","/tmp/gh-aw/github_rate_limits.jsonl","/tmp/gh-aw/otel.jsonl","/tmp/gh-aw/otlp-export-errors.jsonl","/tmp/gh-aw/safeoutputs.jsonl","/tmp/gh-aw/agent_output.json","/tmp/gh-aw/agent/native-replacement-request.json","/tmp/gh-aw/agent/native-validation-results.json","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw","/tmp/gh-aw","/tmp/gh-aw/awf-config.json","/tmp/gh-aw/awf-resolved-config.json","/tmp/gh-aw/sandbox/firewall/logs/","/tmp/gh-aw/sandbox/firewall/audit/"]'
+          GH_AW_RECOVERY_ADDITIONAL_ROOTS: '["/tmp/gh-aw/aw-prompts/prompt.txt","/tmp/gh-aw/agent_execution.json","/tmp/gh-aw/agent_execution_exit_code.txt","/tmp/gh-aw/agent-session.jsonl","/tmp/gh-aw/agent-errors.jsonl","/tmp/gh-aw/aw-prompts/user.txt","/tmp/gh-aw/aw-prompts/system.txt","/tmp/gh-aw/skill_inventory.json","/tmp/gh-aw/sandbox/agent/logs/","/tmp/gh-aw/redacted-urls.log","/tmp/gh-aw/mcp-logs/","/tmp/gh-aw/agent_usage.json","/tmp/gh-aw/runtime/aw_info.json","/tmp/gh-aw/agent_usage.jsonl","/tmp/gh-aw/agent/model-endpoint-mismatch.json","/tmp/gh-aw/agent/model-resolution.json","/tmp/gh-aw/agent-stdio.log","/tmp/gh-aw/agent/harness_retry.json","/tmp/gh-aw/pre-agent-audit.txt","/tmp/gh-aw/github_rate_limits.jsonl","/tmp/gh-aw/otel.jsonl","/tmp/gh-aw/otlp-export-errors.jsonl","/tmp/gh-aw/safeoutputs.jsonl","/tmp/gh-aw/agent_output.json","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw/agent/prow-logs","/tmp/gh-aw","/tmp/gh-aw","/tmp/gh-aw/awf-config.json","/tmp/gh-aw/awf-resolved-config.json","/tmp/gh-aw/sandbox/firewall/logs/","/tmp/gh-aw/sandbox/firewall/audit/"]'
         with:
           script: |
             const path = require('path');
@@ -1425,17 +1372,6 @@ jobs:
             /tmp/gh-aw/otlp-export-errors.jsonl
             /tmp/gh-aw/safeoutputs.jsonl
             /tmp/gh-aw/agent_output.json
-            /tmp/gh-aw/agent/native-replacement-request.json
-            /tmp/gh-aw/agent/native-validation-results.json
-            /tmp/gh-aw/agent/native-validation-*/**/*.txt
-            /tmp/gh-aw/agent/native-validation-*/**/*.json
-            /tmp/gh-aw/agent/native-validation-*/**/*.log
-            /tmp/gh-aw/agent/native-validation-*/**/*.md
-            /tmp/gh-aw/agent/native-validation-*/**/*.mdx
-            /tmp/gh-aw/agent/native-validation-*/**/*.yml
-            /tmp/gh-aw/agent/native-validation-*/**/*.jsonl
-            /tmp/gh-aw/agent/native-validation-*/**/*.patch
-            /tmp/gh-aw/agent/native-validation-*/**/*.html
             /tmp/gh-aw/agent/prow-logs/**/*.txt
             /tmp/gh-aw/agent/prow-logs/**/*.json
             /tmp/gh-aw/agent/prow-logs/**/*.log
@@ -1462,8 +1398,6 @@ jobs:
       - agent
       - detection
       - direct-update
-      - native_action
-      - native_replacement
       - recover_owned_pr
       - safe_outputs
     if: >
@@ -1481,9 +1415,9 @@ jobs:
       cancel-in-progress: false
       queue: max
     env:
-      GH_AW_JOB_DISPLAY_NAMES: "{\"activation\":\"activation\",\"agent\":\"agent\",\"conclusion\":\"conclusion\",\"detection\":\"detection\",\"native_action\":\"native_action\",\"native_replacement\":\"native_replacement\",\"recover_owned_pr\":\"recover_owned_pr\",\"safe_outputs\":\"safe_outputs\"}"
-      GH_AW_JOB_RESULTS: "{\"activation\":{\"result\":\"${{ needs.activation.result }}\"},\"agent\":{\"result\":\"${{ needs.agent.result }}\"},\"detection\":{\"result\":\"${{ needs.detection.result }}\"},\"direct-update\":{\"result\":\"${{ needs.direct-update.result }}\"},\"native_action\":{\"result\":\"${{ needs.native_action.result }}\"},\"native_replacement\":{\"result\":\"${{ needs.native_replacement.result }}\"},\"recover_owned_pr\":{\"result\":\"${{ needs.recover_owned_pr.result }}\"},\"safe_outputs\":{\"result\":\"${{ needs.safe_outputs.result }}\"}}"
-      GH_AW_JOB_TIMING_ELIGIBLE: "{\"activation\":true,\"agent\":true,\"conclusion\":true,\"detection\":true,\"direct-update\":false,\"native_action\":true,\"native_replacement\":true,\"recover_owned_pr\":true,\"safe_outputs\":true}"
+      GH_AW_JOB_DISPLAY_NAMES: "{\"activation\":\"activation\",\"agent\":\"agent\",\"conclusion\":\"conclusion\",\"detection\":\"detection\",\"recover_owned_pr\":\"recover_owned_pr\",\"safe_outputs\":\"safe_outputs\"}"
+      GH_AW_JOB_RESULTS: "{\"activation\":{\"result\":\"${{ needs.activation.result }}\"},\"agent\":{\"result\":\"${{ needs.agent.result }}\"},\"detection\":{\"result\":\"${{ needs.detection.result }}\"},\"direct-update\":{\"result\":\"${{ needs.direct-update.result }}\"},\"recover_owned_pr\":{\"result\":\"${{ needs.recover_owned_pr.result }}\"},\"safe_outputs\":{\"result\":\"${{ needs.safe_outputs.result }}\"}}"
+      GH_AW_JOB_TIMING_ELIGIBLE: "{\"activation\":true,\"agent\":true,\"conclusion\":true,\"detection\":true,\"direct-update\":false,\"recover_owned_pr\":true,\"safe_outputs\":true}"
       GH_AW_RUNTIME_FEATURES: ${{ vars.GH_AW_RUNTIME_FEATURES }}
     outputs:
       incomplete_count: ${{ steps.report_incomplete.outputs.incomplete_count }}
@@ -1710,8 +1644,8 @@ jobs:
         env:
           GH_AW_GRADER_MANIFEST_0: '{"version":2,"graders":[]}'
           GH_AW_GRADER_MANIFEST_CHUNKS: '1'
-          GH_AW_SAFE_JOB_NAMES: "[\"native_action\",\"native_replacement\",\"recover_owned_pr\"]"
-          GH_AW_SAFE_JOB_RESULTS: "{\"native_action\":{\"result\":${{ toJSON(needs.native_action.result) }},\"outputs\":{}},\"native_replacement\":{\"result\":${{ toJSON(needs.native_replacement.result) }},\"outputs\":{}},\"recover_owned_pr\":{\"result\":${{ toJSON(needs.recover_owned_pr.result) }},\"outputs\":{}}}"
+          GH_AW_SAFE_JOB_NAMES: "[\"recover_owned_pr\"]"
+          GH_AW_SAFE_JOB_RESULTS: "{\"recover_owned_pr\":{\"result\":${{ toJSON(needs.recover_owned_pr.result) }},\"outputs\":{}}}"
           GH_AW_DETECTION_JOB_RESULT: ${{ needs.detection.result }}
           GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
           GH_AW_DETECTION_REASON: ${{ needs.detection.outputs.detection_reason }}
@@ -1928,32 +1862,6 @@ jobs:
           ACTIVATION_DOWNLOAD_OUTCOME: ${{ steps.download-detection-activation.outcome }}
         run: |
           bash "${RUNNER_TEMP}/gh-aw/actions/prepare_detection_inputs.sh" "${RUNNER_TEMP}/gh-aw-detection-activation" "/tmp/gh-aw"
-      - name: Checkout trusted native detection guard
-        if: contains(needs.agent.outputs.output_types, 'native_replacement')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.repository.default_branch }}
-      - name: Set up trusted detection Go toolchain
-        if: contains(needs.agent.outputs.output_types, 'native_replacement')
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          cache: false
-          go-version-file: go.work
-      - name: Build trusted native detection guard
-        if: contains(needs.agent.outputs.output_types, 'native_replacement')
-        run: |
-          mkdir -p "$RUNNER_TEMP/gh-aw/bin"
-          go build -mod=vendor -o "$RUNNER_TEMP/gh-aw/bin/depctl" ./tooling/depctl
-      - name: Stage verified native replacement for detection
-        if: contains(needs.agent.outputs.output_types, 'native_replacement')
-        run: |
-          "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot native stage-detection \
-            --repository "$REPO" \
-            --output-file /tmp/gh-aw/agent_output.json \
-            --detection-dir /tmp/gh-aw/threat-detection
-        env:
-          REPO: ${{ github.repository }}
       - name: Install AWF binary
         id: detection_awf_install
         run: bash "${RUNNER_TEMP}/gh-aw/actions/install_awf_binary.sh" v0.29.23 --rootless
@@ -2272,238 +2180,6 @@ jobs:
           CI_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.writer.outputs.token }}
 
-  native_action:
-    name: native_action
-    needs:
-      - agent
-      - detection
-    if: >
-      (!cancelled()) && needs.agent.result != 'skipped' && contains(needs.agent.outputs.output_types, 'native_action') &&
-      needs.detection.result == 'success' && (needs.detection.result == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-    runs-on: ubuntu-latest
-    # Permissions for the native_action job (workflow permissions default to none).
-    permissions:
-      actions: read # Read workflow runs and artifacts for workflow context.
-      checks: read # Read check runs for workflow context.
-      contents: read
-      pull-requests: read # Read pull requests and review comments for workflow context.
-      statuses: read # Read commit statuses for workflow context.
-    env:
-      GH_AW_AGENT_AIC: ${{ needs.agent.outputs.aic }}
-      GH_AW_AIC: ${{ needs.agent.outputs.aic }}
-      GH_AW_AMBIENT_CONTEXT: ${{ needs.agent.outputs.ambient_context }}
-      GH_AW_CALLER_WORKFLOW_ID: "${{ github.repository }}/dependency-maintenance"
-      GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-      GH_AW_DETECTION_MODELS: ${{ needs.detection.outputs.detection_models || '[]' }}
-      GH_AW_DETECTION_MODEL_NAMES_UNAVAILABLE: ${{ needs.detection.outputs.detection_model_names_unavailable || 'false' }}
-      GH_AW_DETECTION_REASON: ${{ needs.detection.outputs.detection_reason }}
-      GH_AW_DETECTION_THREAT_KINDS: ${{ needs.detection.outputs.detection_threat_kinds }}
-      GH_AW_ENGINE_ID: "copilot"
-      GH_AW_ENGINE_MODEL: "sonnet"
-      GH_AW_OBJECT_PACK_FETCH_DEPTHS: ${{ vars.GH_AW_OBJECT_PACK_FETCH_DEPTHS }}
-      GH_AW_OBJECT_PACK_MAX_BYTES: ${{ vars.GH_AW_OBJECT_PACK_MAX_BYTES }}
-      GH_AW_OBJECT_PACK_MAX_OBJECTS: ${{ vars.GH_AW_OBJECT_PACK_MAX_OBJECTS }}
-      GH_AW_OBJECT_PACK_TIMEOUT_MS: ${{ vars.GH_AW_OBJECT_PACK_TIMEOUT_MS }}
-      GH_AW_RUN_DETECTION: ${{ needs.detection.outputs.run_detection }}
-      GH_AW_THREAT_DETECTION_AIC: ${{ needs.detection.outputs.aic }}
-      GH_AW_WORKFLOW_ID: "dependency-maintenance"
-      GH_AW_WORKFLOW_NAME: "Deps & Tools: Dependabot PRs"
-      GH_AW_WORKFLOW_SOURCE_URL: "${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/dependency-maintenance.md"
-    steps:
-      - name: Download agent output artifact
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: "{agent,agent-output-fallback}"
-          merge-multiple: true
-          path: ${{ runner.temp }}/gh-aw/safe-jobs/
-      - name: Checkout trusted native reconciliation guard
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.event.repository.default_branch }}
-      - name: Set up trusted guard Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          cache: false
-          go-version-file: go.work
-      - name: Build trusted maintenance guard
-        run: |
-          mkdir -p "$RUNNER_TEMP/gh-aw/bin"
-          make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
-          printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-      - name: Mint scoped native PR-comment token
-        id: write-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
-          owner: ${{ github.repository_owner }}
-          permission-pull-requests: write
-          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-      - name: Apply only the fixed guarded native lifecycle action
-        run: "\"$DEPCTL_BINARY\" dependabot native reconcile --repository \"$REPO\" --output-file \"$GH_AW_AGENT_OUTPUT\""
-        env:
-          CI_TOKEN: ${{ github.token }}
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-          GH_TOKEN: ${{ steps.write-token.outputs.token }}
-          REPO: ${{ github.repository }}
-
-  native_replacement:
-    name: native_replacement
-    needs:
-      - agent
-      - detection
-    if: >
-      (!cancelled()) && needs.agent.result != 'skipped' && contains(needs.agent.outputs.output_types, 'native_replacement') &&
-      needs.detection.result == 'success' && (needs.detection.result == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-    runs-on: ubuntu-latest
-    # Permissions for the native_replacement job (workflow permissions default to none).
-    permissions:
-      actions: read # Read workflow runs and artifacts for workflow context.
-      checks: read # Read check runs for workflow context.
-      contents: read
-      pull-requests: read # Read pull requests and review comments for workflow context.
-      statuses: read # Read commit statuses for workflow context.
-    env:
-      GH_AW_AGENT_AIC: ${{ needs.agent.outputs.aic }}
-      GH_AW_AIC: ${{ needs.agent.outputs.aic }}
-      GH_AW_AMBIENT_CONTEXT: ${{ needs.agent.outputs.ambient_context }}
-      GH_AW_CALLER_WORKFLOW_ID: "${{ github.repository }}/dependency-maintenance"
-      GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-      GH_AW_DETECTION_MODELS: ${{ needs.detection.outputs.detection_models || '[]' }}
-      GH_AW_DETECTION_MODEL_NAMES_UNAVAILABLE: ${{ needs.detection.outputs.detection_model_names_unavailable || 'false' }}
-      GH_AW_DETECTION_REASON: ${{ needs.detection.outputs.detection_reason }}
-      GH_AW_DETECTION_THREAT_KINDS: ${{ needs.detection.outputs.detection_threat_kinds }}
-      GH_AW_ENGINE_ID: "copilot"
-      GH_AW_ENGINE_MODEL: "sonnet"
-      GH_AW_OBJECT_PACK_FETCH_DEPTHS: ${{ vars.GH_AW_OBJECT_PACK_FETCH_DEPTHS }}
-      GH_AW_OBJECT_PACK_MAX_BYTES: ${{ vars.GH_AW_OBJECT_PACK_MAX_BYTES }}
-      GH_AW_OBJECT_PACK_MAX_OBJECTS: ${{ vars.GH_AW_OBJECT_PACK_MAX_OBJECTS }}
-      GH_AW_OBJECT_PACK_TIMEOUT_MS: ${{ vars.GH_AW_OBJECT_PACK_TIMEOUT_MS }}
-      GH_AW_RUN_DETECTION: ${{ needs.detection.outputs.run_detection }}
-      GH_AW_THREAT_DETECTION_AIC: ${{ needs.detection.outputs.aic }}
-      GH_AW_WORKFLOW_ID: "dependency-maintenance"
-      GH_AW_WORKFLOW_NAME: "Deps & Tools: Dependabot PRs"
-      GH_AW_WORKFLOW_SOURCE_URL: "${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/dependency-maintenance.md"
-    steps:
-      - name: Download agent output artifact
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: "{agent,agent-output-fallback}"
-          merge-multiple: true
-          path: ${{ runner.temp }}/gh-aw/safe-jobs/
-      - name: Checkout trusted native publication guard
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.event.repository.default_branch }}
-      - name: Set up trusted guard Go toolchain
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          cache: false
-          go-version-file: go.work
-      - name: Build trusted maintenance guard
-        run: |
-          mkdir -p "$RUNNER_TEMP/gh-aw/bin"
-          make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
-          printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-      - name: Set up Node for the isolated TypeSpec replay
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          node-version: 24.24.0
-          package-manager-cache: false
-      - name: Verify the exact replacement request without write credentials
-        id: verify-request
-        run: |
-          set -euo pipefail
-          tools="$RUNNER_TEMP/gh-aw/bin"
-          (cd .bingo && GOWORK=off CGO_ENABLED=0 go build -mod=mod -modfile=gojq.mod -o "$tools/jq" github.com/itchyny/gojq/cmd/gojq)
-          node_root=$(dirname "$(dirname "$(realpath "$(command -v node)")")")
-          log="$RUNNER_TEMP/native-request-verifier.log"
-          if ! digest=$(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
-            --mount "type=bind,src=$(dirname "$GH_AW_AGENT_OUTPUT"),dst=/request,readonly" \
-            --mount "type=bind,src=$tools,dst=/tools,readonly" \
-            --mount "type=bind,src=$(go env GOROOT),dst=/go-toolchain,readonly" \
-            --mount "type=bind,src=$node_root,dst=/node,readonly" \
-            --env HOME=/tmp --env GOTOOLCHAIN=local --env GOBIN=/tmp/bin \
-            --env PATH=/tools:/go-toolchain/bin:/node/bin:/usr/bin:/bin \
-            buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb \
-            /tools/depctl dependabot native verify-request --repo /repo --output-file /request/agent_output.json 2> "$log"); then
-            sed 's/^/verifier: /' "$log"
-            exit 1
-          fi
-          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-      - name: Mint scoped replacement publication token
-        id: write-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        env:
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        with:
-          client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
-          owner: ${{ github.repository_owner }}
-          permission-contents: write
-          permission-issues: write
-          permission-pull-requests: write
-          permission-workflows: write
-          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-      - name: Publish only the fixed guarded native replacement request
-        run: "\"$DEPCTL_BINARY\" dependabot native publish --repository \"$REPO\" --repo . --output-file \"$GH_AW_AGENT_OUTPUT\" --verified-request-sha256 \"$VERIFIED_REQUEST_SHA256\""
-        env:
-          CI_TOKEN: ${{ github.token }}
-          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
-          GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
-          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-          GH_TOKEN: ${{ steps.write-token.outputs.token }}
-          REPO: ${{ github.repository }}
-          VERIFIED_REQUEST_SHA256: ${{ steps.verify-request.outputs.digest }}
-
   recover_owned_pr:
     name: recover_owned_pr
     needs:
@@ -2723,7 +2399,7 @@ jobs:
           GH_AW_ALLOWED_DOMAINS: "api.npms.io,archive.ubuntu.com,azure.archive.ubuntu.com,bun.sh,cdn.jsdelivr.net,crl.geotrust.com,crl.globalsign.com,crl.identrust.com,crl.sectigo.com,crl.thawte.com,crl.usertrust.com,crl.verisign.com,crl3.digicert.com,crl4.digicert.com,crls.ssl.com,deb.nodesource.com,deno.land,esm.sh,gcs.ci.openshift.org,gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com,get.pnpm.io,github.com,go.dev,golang.org,googleapis.deno.dev,googlechromelabs.github.io,goproxy.io,json-schema.org,json.schemastore.org,jsr.io,keyserver.ubuntu.com,nodejs.org,npm.pkg.github.com,npmjs.com,npmjs.org,objects.githubusercontent.com,ocsp.digicert.com,ocsp.geotrust.com,ocsp.globalsign.com,ocsp.identrust.com,ocsp.sectigo.com,ocsp.ssl.com,ocsp.thawte.com,ocsp.usertrust.com,ocsp.verisign.com,packagefeedproxy.microsoft.io,pkg.go.dev,prow.ci.openshift.org,proxy.golang.org,registry.bower.io,registry.npmjs.com,registry.npmjs.org,registry.yarnpkg.com,release-assets.githubusercontent.com,repo.yarnpkg.com,s.symcb.com,s.symcd.com,security.ubuntu.com,skimdb.npmjs.com,storage.googleapis.com,sum.golang.org,ts-crl.ws.symantec.com,ts-ocsp.ws.symantec.com,www.npmjs.com,www.npmjs.org,yarnpkg.com"
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_API_URL: ${{ github.api_url }}
-          GH_AW_SAFE_OUTPUT_JOBS: "{\"native_action\":\"\",\"native_replacement\":\"\",\"recover_owned_pr\":\"\"}"
+          GH_AW_SAFE_OUTPUT_JOBS: "{\"recover_owned_pr\":\"\"}"
           GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
           GH_AW_GITHUB_TOKEN_SOURCE: ${{ secrets.GH_AW_GITHUB_TOKEN != '' && 'pat' || 'github_actions' }}
         with:
