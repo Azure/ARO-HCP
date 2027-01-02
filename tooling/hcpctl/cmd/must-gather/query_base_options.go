@@ -56,8 +56,10 @@ func BindBaseGatherOptions(opts *BaseGatherOptions, cmd *cobra.Command) error {
 	cmd.Flags().StringVar(&opts.Region, "region", opts.Region, "Azure Data Explorer cluster region (required)")
 	cmd.Flags().DurationVar(&opts.QueryTimeout, "query-timeout", opts.QueryTimeout, "timeout for query execution")
 	cmd.Flags().StringVar(&opts.OutputPath, "output-path", opts.OutputPath, "path to write the output file")
-	cmd.Flags().TimeVar(&opts.TimestampMin, "timestamp-min", opts.TimestampMin, []string{time.DateTime}, "timestamp minimum")
-	cmd.Flags().TimeVar(&opts.TimestampMax, "timestamp-max", opts.TimestampMax, []string{time.DateTime}, "timestamp maximum")
+	cmd.Flags().TimeVar(&opts.TimestampMin, "timestamp-min", opts.TimestampMin, []string{time.DateTime}, `timestamp minimum (UTC, format: "YYYY-MM-DD HH:MM:SS")`)
+	cmd.Flags().TimeVar(&opts.TimestampMax, "timestamp-max", opts.TimestampMax, []string{time.DateTime}, `timestamp maximum (UTC, format: "YYYY-MM-DD HH:MM:SS")`)
+	cmd.Flags().Lookup("timestamp-min").DefValue = opts.TimestampMin.UTC().Format(time.DateTime)
+	cmd.Flags().Lookup("timestamp-max").DefValue = opts.TimestampMax.UTC().Format(time.DateTime)
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "limit the number of results")
 	cmd.Flags().BoolVar(&opts.SplitByPod, "split-by-pod", opts.SplitByPod, "split output files by pod name")
 
