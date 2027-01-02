@@ -3,7 +3,7 @@ cluster('{{ .ClusterURI }}').database('{{ .ServiceDatabase }}').table('cosmosRes
 {{- if .ManagementClusterPlacementResolved }}
 | where cluster in ('{{ .ServiceClusterName }}'{{ range .ManagementClusterNames }}, '{{ . }}'{{ end }})
 {{- end }}
-| where subscriptionID == '{{ .SubscriptionID }}'
+| where subscriptionID =~ '{{ .SubscriptionID }}'
 | where resourceGroup =~ '{{ .ResourceGroup }}'
 | where resourceID startswith '{{ .ClusterResourceID }}'
 | where resourceType =~ '{{ .ServiceProviderResourceType }}'
