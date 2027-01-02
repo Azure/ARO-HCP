@@ -138,7 +138,6 @@ and source/handler readiness are standard across all generic watch APIs.
 | [RolloutSeeding](../backend/pkg/controllers/cluster/version/rollout/rollout_seeding_controller.go) | `Cluster(*)`, `ServiceProviderCluster(default)`, `ControlPlaneVersionRollout(*)` | Seeds dynamically named rollouts for requested and effective cluster versions. |
 | [StatusCollector](../backend/pkg/controllers/cluster/version/rollout/status_collector_controller.go) | `ControlPlaneVersionRollout(*)`, `Cluster(*)`, `ServiceProviderCluster(default)` | Lists membership across clusters/service-provider singletons; explicit callbacks fan out changes to affected rollouts. |
 | [ZStreamProgressiveDesiredVersionRollout](../backend/pkg/controllers/cluster/version/rollout/zstream_progressive_desired_version_rollout_controller.go) | `ControlPlaneVersionRollout(*)`, `Cluster(*)`, `ServiceProviderCluster(default)` | Lists rollout members/candidates; explicit callbacks fan out input changes. Clock controls progressive rollout. |
-| [TriggerControlPlaneUpgrade](../backend/pkg/controllers/cluster/version/trigger_control_plane_upgrade_controller.go) | `Cluster(*)`, `ServiceProviderCluster(default)`, `OperationStatus(*)` | Reads the dynamically referenced active operation; polls Cluster Service upgrade policies. |
 
 ## Node-pool controllers
 
