@@ -21,6 +21,7 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/azure/cachedreader"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/azureresourcesinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/fleetinformers"
@@ -59,6 +60,10 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		alertEpisodesCachedReader = alertepisodes.NewCachedReader(clients.Kusto, b.options.HCPAzureMonitorWorkspaceID, b.clock, b.options.MetricsRegisterer)
 	}
 
+	statusWriter := operationutils.StatusWriter{
+		Notify:                     operationutils.PostAsyncNotificationFn(http.DefaultClient),
+		WriteFailureClassification: b.options.WriteOperationFailureClassification,
+	}
 	return ControllerContext{
 		AlertEpisodesCachedReader:         alertEpisodesCachedReader,
 		AzureLocation:                     b.options.AzureLocation,
@@ -84,7 +89,7 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		InsecureARMPermissionsManagerClientBuilder:          b.options.InsecureARMPermissionsManagerClientBuilder,
 		MockFirstPartyApplicationPrincipalID:                b.options.MockFirstPartyApplicationPrincipalID,
 		Clock:                                               b.clock,
-		AsyncOperationNotificationClient:                    http.DefaultClient,
+		OperationStatusWriter:                               statusWriter,
 		OrphanedMRGCleanupConfig:                            b.options.OrphanedMRGCleanupConfig,
 		BackendInformers:                                    backendInformers,
 		FleetInformers:                                      fleetInformers,

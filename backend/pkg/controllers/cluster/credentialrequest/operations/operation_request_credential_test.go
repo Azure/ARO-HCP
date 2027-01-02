@@ -35,6 +35,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -158,6 +159,7 @@ func TestOperationRequestCredentialPoll_SynchronizeOperation(t *testing.T) {
 				op, err := db.Operations(testSubscriptionID).Get(ctx, testOperationName)
 				require.NoError(t, err)
 				assert.Equal(t, coreapi.ProvisioningStateProvisioning, op.Status, "pending credential should set operation to Provisioning")
+				assert.Nil(t, op.Failure)
 			},
 		},
 		{
@@ -192,6 +194,7 @@ func TestOperationRequestCredentialPoll_SynchronizeOperation(t *testing.T) {
 				op, err := db.Operations(testSubscriptionID).Get(ctx, testOperationName)
 				require.NoError(t, err)
 				assert.Equal(t, coreapi.ProvisioningStateSucceeded, op.Status, "issued credential should set operation to Succeeded")
+				assert.Nil(t, op.Failure)
 			},
 		},
 		{
@@ -228,6 +231,8 @@ func TestOperationRequestCredentialPoll_SynchronizeOperation(t *testing.T) {
 				assert.Equal(t, coreapi.ProvisioningStateFailed, op.Status, "failed credential should set operation to Failed")
 				require.NotNil(t, op.Error, "failed operation should have an error body")
 				assert.Equal(t, "CSR was denied", op.Error.Message, "error message should come from the Failed condition")
+				require.NotNil(t, op.Failure)
+				assert.Equal(t, coreapi.OperationFailureClassUnknown, op.Failure.Class)
 			},
 		},
 	}
@@ -246,6 +251,7 @@ func TestOperationRequestCredentialPoll_SynchronizeOperation(t *testing.T) {
 			syncer := &operationRequestCredentialPoll{
 				clock:             fakeClock,
 				resourcesDBClient: db,
+				statusWriter:      operationbase.StatusWriter{WriteFailureClassification: true},
 			}
 
 			key := controllerutils.OperationKey{

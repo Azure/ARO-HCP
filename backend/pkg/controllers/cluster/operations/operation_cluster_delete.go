@@ -53,7 +53,7 @@ type operationClusterDelete struct {
 	readDesireLister     kubeapplierlisters.ReadDesireLister
 	applyDesireLister    kubeapplierlisters.ApplyDesireLister
 	clusterServiceClient ocm.ClusterServiceClientSpec
-	notificationClient   *http.Client
+	statusWriter         operationbase.StatusWriter
 }
 
 const OperationClusterDeleteControllerName = "OperationClusterDelete"
@@ -87,7 +87,7 @@ func NewOperationClusterDeleteController(
 	readDesireLister kubeapplierlisters.ReadDesireLister,
 	applyDesireLister kubeapplierlisters.ApplyDesireLister,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	billingLister corelisters.BillingLister,
 ) controllerutils.Controller {
@@ -100,7 +100,7 @@ func NewOperationClusterDeleteController(
 		readDesireLister:     readDesireLister,
 		applyDesireLister:    applyDesireLister,
 		clusterServiceClient: clusterServiceClient,
-		notificationClient:   notificationClient,
+		statusWriter:         statusWriter,
 	}
 
 	// The registry is fixed in code. Invalid source registrations are startup errors.
@@ -176,7 +176,7 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 			Code:    coreapi.CloudErrorCodeDeadlineExceeded,
 			Message: message,
 		}
-		err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, persistErr, operationbase.FailureUnknown)
 		if cosmosstorageutils.IsPreconditionFailedError(err) {
 			return nil
 		}
@@ -199,7 +199,7 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 
 func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation *coreapi.Operation) error {
 	if operation.BillingDocumentID == "" {
-		return operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		return operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, c.statusWriter.Notify)
 	}
 	doc, err := c.billingLister.GetByID(ctx, operation.BillingDocumentID)
 	if err != nil {
@@ -209,17 +209,17 @@ func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation
 		// Unlike a missing document or cutoff, a different identity is not cache
 		// lag. Fail the operation rather than retrying an invalid link forever.
 		utils.LoggerFromContext(ctx).Error(fmt.Errorf("linked billing document %q has a different resource identity", operation.BillingDocumentID), "Cannot complete cluster deletion")
-		return operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{
+		return c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{
 			Code:    coreapi.CloudErrorCodeInternalServerError,
 			Message: "An internal error occurred while completing cluster deletion.",
-		}, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		}, operationbase.FailureUnknown)
 	}
 	if doc.DeletionTime == nil || doc.DeletionTime.IsZero() {
 		// Cluster removal follows the billing write, but the informer can lag.
 		// Retry instead of publishing a different customer-visible endpoint.
 		return utils.TrackError(fmt.Errorf("linked billing document %q has no deletion timestamp yet", operation.BillingDocumentID))
 	}
-	return operationbase.SetDeleteOperationAsCompletedAt(ctx, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient), *doc.DeletionTime)
+	return operationbase.SetDeleteOperationAsCompletedAt(ctx, c.resourcesDBClient, operation, c.statusWriter.Notify, *doc.DeletionTime)
 }
 
 func (c *operationClusterDelete) shouldReconcileOperationAndResourceStatus(cluster *coreapi.Cluster) bool {
@@ -259,7 +259,7 @@ func (c *operationClusterDelete) reconcileOperationAndResourceStatus(ctx context
 		return utils.TrackError(err)
 	}
 
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, newOperationStatus, newOperationError, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, newOperationStatus, newOperationError, operationbase.FailureUnknown)
 	if err != nil {
 		return utils.TrackError(err)
 	}

@@ -40,7 +40,7 @@ type operationNodePoolDelete struct {
 	clock                utilsclock.PassiveClock
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	clusterServiceClient ocm.ClusterServiceClientSpec
-	notificationClient   *http.Client
+	statusWriter         operationbase.StatusWriter
 }
 
 const OperationNodePoolDeleteControllerName = "OperationNodePoolDelete"
@@ -72,14 +72,14 @@ func NewOperationNodePoolDeleteController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 ) controllerutils.Controller {
 	syncer := &operationNodePoolDelete{
 		clock:                clock,
 		resourcesDBClient:    resourcesDBClient,
 		clusterServiceClient: clusterServiceClient,
-		notificationClient:   notificationClient,
+		statusWriter:         statusWriter,
 	}
 
 	controller := controllerutils.NewGenericOperationController(
@@ -126,7 +126,7 @@ func (c *operationNodePoolDelete) SynchronizeOperation(ctx context.Context, key 
 	nodePool, err := nodePoolCRUD.Get(ctx, operation.ExternalID.Name)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		logger.Info("node pool document deleted - completing operation")
-		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, c.statusWriter.Notify)
 		if err != nil {
 			return utils.TrackError(err)
 		}
@@ -152,7 +152,7 @@ func (c *operationNodePoolDelete) SynchronizeOperation(ctx context.Context, key 
 		}
 		persistErr := &coreapi.CloudErrorBody{Code: coreapi.CloudErrorCodeDeadlineExceeded, Message: message}
 		logger.Info("delete operation deadline exceeded, marking as failed", "deadline", deadline.Time, "message", message)
-		err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, persistErr, operationbase.FailureUnknown)
 		if cosmosstorageutils.IsPreconditionFailedError(err) {
 			return nil
 		}
@@ -207,7 +207,7 @@ func (c *operationNodePoolDelete) reconcileOperationAndResourceStatus(ctx contex
 		return utils.TrackError(err)
 	}
 
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, newOperationStatus, newOperationError, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, newOperationStatus, newOperationError, operationbase.FailureUnknown)
 	if err != nil {
 		return utils.TrackError(err)
 	}

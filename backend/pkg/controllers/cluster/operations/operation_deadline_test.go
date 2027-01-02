@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -191,6 +192,7 @@ func TestClusterOperationDeadlines(t *testing.T) {
 						cs.EXPECT().GetClusterStatus(gomock.Any(), fixture.ClusterInternalID).Return(nil, errors.New("CS unavailable"))
 					}
 					clock := clocktesting.NewFakePassiveClock(now)
+					writer := operationbase.StatusWriter{WriteFailureClassification: true}
 					operations := &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{cachedOperation}}
 					var spcs corelisters.ServiceProviderClusterLister = &corelistertesting.SliceServiceProviderClusterLister{}
 					if tc.observationErrors {
@@ -198,17 +200,17 @@ func TestClusterOperationDeadlines(t *testing.T) {
 					}
 					switch request {
 					case cosmosstorageutils.OperationRequestCreate:
-						controller := &operationClusterCreate{clock: clock, resourcesDBClient: db, activeOperationLister: operations, clusterLister: clusters, serviceProviderClusterLister: spcs, readDesireLister: reads, clusterServiceClient: cs}
+						controller := &operationClusterCreate{clock: clock, statusWriter: writer, resourcesDBClient: db, activeOperationLister: operations, clusterLister: clusters, serviceProviderClusterLister: spcs, readDesireLister: reads, clusterServiceClient: cs}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
 					case cosmosstorageutils.OperationRequestUpdate:
-						controller := &operationClusterUpdate{clock: clock, resourcesDBClient: db, activeOperationsLister: operations, clusterLister: clusters, serviceProviderClusterLister: spcs, readDesireLister: reads, clusterServiceClient: cs, desiredVersionMismatchFirstSeen: lru.New(100000)}
+						controller := &operationClusterUpdate{clock: clock, statusWriter: writer, resourcesDBClient: db, activeOperationsLister: operations, clusterLister: clusters, serviceProviderClusterLister: spcs, readDesireLister: reads, clusterServiceClient: cs, desiredVersionMismatchFirstSeen: lru.New(100000)}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
 					case cosmosstorageutils.OperationRequestDelete:
-						controller := &operationClusterDelete{clock: clock, resourcesDBClient: db, readDesireLister: reads, clusterServiceClient: cs}
+						controller := &operationClusterDelete{clock: clock, statusWriter: writer, resourcesDBClient: db, readDesireLister: reads, clusterServiceClient: cs}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
@@ -223,7 +225,10 @@ func TestClusterOperationDeadlines(t *testing.T) {
 					assert.Equal(t, want.operationState, persisted.Status)
 					if want.errorCode == "" {
 						assert.Nil(t, persisted.Error)
+						assert.Nil(t, persisted.Failure)
 					} else {
+						require.NotNil(t, persisted.Failure)
+						assert.Equal(t, coreapi.OperationFailureClassUnknown, persisted.Failure.Class)
 						require.NotNil(t, persisted.Error)
 						assert.Equal(t, want.errorCode, persisted.Error.Code)
 						assert.Contains(t, persisted.Error.Message, "did not complete before the deadline")

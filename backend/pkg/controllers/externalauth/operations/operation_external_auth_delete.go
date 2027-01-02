@@ -40,7 +40,7 @@ type operationExternalAuthDelete struct {
 	clock                utilsclock.PassiveClock
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	clusterServiceClient ocm.ClusterServiceClientSpec
-	notificationClient   *http.Client
+	statusWriter         operationbase.StatusWriter
 }
 
 const OperationExternalAuthDeleteControllerName = "OperationExternalAuthDelete"
@@ -69,14 +69,14 @@ func NewOperationExternalAuthDeleteController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 ) controllerutils.Controller {
 	syncer := &operationExternalAuthDelete{
 		clock:                clock,
 		resourcesDBClient:    resourcesDBClient,
 		clusterServiceClient: clusterServiceClient,
-		notificationClient:   notificationClient,
+		statusWriter:         statusWriter,
 	}
 
 	controller := controllerutils.NewGenericOperationController(
@@ -123,7 +123,7 @@ func (c *operationExternalAuthDelete) SynchronizeOperation(ctx context.Context, 
 	externalAuth, err := externalAuthCRUD.Get(ctx, operation.ExternalID.Name)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		logger.Info("external auth document deleted - completing operation")
-		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, c.statusWriter.Notify)
 		if err != nil {
 			return utils.TrackError(err)
 		}
@@ -160,7 +160,7 @@ func (c *operationExternalAuthDelete) SynchronizeOperation(ctx context.Context, 
 	if state.ProvisioningState == coreapi.ProvisioningStateFailed && persistErr == nil {
 		persistErr = &coreapi.CloudErrorBody{Code: state.CloudErrorCode, Message: state.Message}
 	}
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, state.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, state.ProvisioningState, persistErr, state.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		return nil
 	}

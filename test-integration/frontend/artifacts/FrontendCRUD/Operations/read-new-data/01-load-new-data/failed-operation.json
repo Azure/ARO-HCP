@@ -1,0 +1,31 @@
+{
+	"id": "267d47f7-4e01-59c4-8262-db12aecc3713",
+	"partitionKey": "6b690bec-0c16-4ecb-8f67-781caf40bba7",
+	"properties": {
+		"cosmosMetadata": {
+			"instanceVersion": 2,
+			"partitionKey": "6b690bec-0c16-4ecb-8f67-781caf40bba7",
+			"resourceID": "/subscriptions/6b690bec-0c16-4ecb-8f67-781caf40bba7/providers/Microsoft.RedHatOpenShift/hcpOperationStatuses/44444444-4444-4444-8444-444444444444"
+		},
+		"error": {
+			"code": "InvalidResource",
+			"message": "Missing required permission."
+		},
+		"externalId": "/subscriptions/6b690bec-0c16-4ecb-8f67-781caf40bba7/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/test-cluster",
+		"failure": {
+			"class": "customer",
+			"mappingVersion": 1,
+			"reason": "MissingRequiredPermissions",
+			"source": "ControlPlaneIdentitiesPermissionsClusterValidation"
+		},
+		"lastTransitionTime": "2026-01-08T19:12:35Z",
+		"operationId": "/subscriptions/6b690bec-0c16-4ecb-8f67-781caf40bba7/providers/Microsoft.RedHatOpenShift/locations/fake-location/hcpOperationStatuses/44444444-4444-4444-8444-444444444444",
+		"request": "Create",
+		"startTime": "2026-01-08T19:02:35Z",
+		"status": "Failed",
+		"tenantId": "33333333-3333-3333-3333-333333333333"
+	},
+	"resourceID": "/subscriptions/6b690bec-0c16-4ecb-8f67-781caf40bba7/providers/Microsoft.RedHatOpenShift/hcpOperationStatuses/44444444-4444-4444-8444-444444444444",
+	"resourceType": "Microsoft.RedHatOpenShift/hcpOperationStatuses",
+	"ttl": 604800
+}

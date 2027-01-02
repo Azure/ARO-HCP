@@ -120,7 +120,7 @@ func instantiateAdminCredentialsOperationRequestCredentialPollController(control
 	return credentialrequestoperations.NewOperationRequestCredentialPollController(
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 	), nil
 }
@@ -139,7 +139,7 @@ func instantiateAdminCredentialsOperationRevokeCredentialsPollController(control
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		clusterLister,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 	), nil
 }
@@ -361,7 +361,7 @@ func instantiateOperationClusterCreateController(controllerContext controllercon
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
 		unionReadDesireLister,
@@ -383,7 +383,7 @@ func instantiateOperationClusterUpdateController(controllerContext controllercon
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
 		unionReadDesireLister,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
 	), nil
@@ -409,7 +409,7 @@ func instantiateOperationClusterDeleteController(controllerContext controllercon
 		unionReadDesireLister,
 		unionApplyDesireLister,
 		controllerContext.ClustersServiceClient,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 		billingLister,
 	), nil
@@ -686,6 +686,7 @@ func instantiateControlPlaneIdentitiesPermissionsValidationController(controller
 			controllerContext.CheckAccessV2ClientBuilder,
 			controllerContext.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 			controllerContext.CloudEnvironment.CheckAccessV2Scope(),
+			controllerContext.OperationStatusWriter.WriteFailureClassification && controllerContext.HasRealFPA,
 		),
 		controllerContext.ResourcesDBClient,
 		serviceProviderClusterLister,

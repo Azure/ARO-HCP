@@ -433,7 +433,6 @@ func TestOperationNodePoolCreate_SynchronizeOperation(t *testing.T) {
 				serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{ServiceProviderNodePools: []*coreapi.ServiceProviderNodePool{fixture.NewServiceProviderNodePool()}},
 				readDesireLister:              readDesireLister,
 				clusterServiceClient:          mockCSClient,
-				notificationClient:            nil,
 			}
 			controller.statusCalculators, err = controller.newStatusCalculators()
 			require.NoError(t, err)

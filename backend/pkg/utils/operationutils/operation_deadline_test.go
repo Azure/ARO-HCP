@@ -77,3 +77,36 @@ func TestSummarizePartialOperationStates(t *testing.T) {
 	require.Contains(t, got.Message, "waiting for rollout")
 	require.Contains(t, got.Message, "Some operation states could not be determined")
 }
+
+func TestFailureAttributionIsIndependentOfPublicError(t *testing.T) {
+	customer := NewFailedOperationState(coreapi.CloudErrorCodeInvalidResource, "validation", nil)
+	customer.FailureCause = FailureMissingRequiredPermissions
+	service := NewFailedOperationState(coreapi.CloudErrorCodeCapacityHeavyUse, "placement", nil)
+	service.FailureCause = FailurePlacementCapacity
+	unmapped := NewFailedOperationState(coreapi.CloudErrorCodeInternalServerError, "another failure", nil)
+	now := time.Unix(100, 0)
+	expired := metav1.NewTime(now.Add(-time.Second))
+	for _, tc := range []struct {
+		name           string
+		other          *OperationState
+		observationErr error
+		want           FailureCause
+	}{
+		{name: "duplicate customer evidence", other: customer, want: FailureMissingRequiredPermissions},
+		{name: "unrelated pending check", other: NewOperationState(coreapi.ProvisioningStateProvisioning, ""), want: FailureMissingRequiredPermissions},
+		{name: "unexplained second failure", other: unmapped, want: FailureUnknown},
+		{name: "service failure wins", other: service, want: FailurePlacementCapacity},
+		{name: "partial observation at deadline", other: customer, observationErr: errors.New("check failed"), want: FailureUnknown},
+		{name: "confirmed service fault at deadline", other: service, observationErr: errors.New("check failed"), want: FailurePlacementCapacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, states := range [][]*OperationState{{customer, tc.other}, {tc.other, customer}} {
+				state, err := SummarizeOperationStates(states, tc.observationErr)
+				state, err = ApplyOperationDeadline(state, err, &expired, now, "timeout")
+				require.NoError(t, err)
+				require.Equal(t, tc.want, state.FailureCause)
+				require.Equal(t, coreapi.CloudErrorCodeInvalidResource, state.CloudErrorCode)
+			}
+		})
+	}
+}

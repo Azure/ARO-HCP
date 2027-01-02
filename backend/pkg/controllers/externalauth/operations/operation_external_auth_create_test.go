@@ -181,7 +181,6 @@ func TestOperationExternalAuthCreate_SynchronizeOperation(t *testing.T) {
 				activeOperationsLister: &corelistertesting.DBActiveOperationLister{ResourcesDBClient: mockResourcesDBClient},
 				externalAuthLister:     &corelistertesting.DBExternalAuthLister{ResourcesDBClient: mockResourcesDBClient},
 				clusterServiceClient:   mockCSClient,
-				notificationClient:     nil,
 			}
 			controller.statusCalculators, err = controller.newStatusCalculators()
 			require.NoError(t, err)
