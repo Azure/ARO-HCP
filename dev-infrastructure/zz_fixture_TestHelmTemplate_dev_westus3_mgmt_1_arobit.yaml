@@ -533,7 +533,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -558,7 +558,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -583,7 +583,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -608,7 +608,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -633,7 +633,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -658,7 +658,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -683,7 +683,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -708,7 +708,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -733,7 +733,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -758,7 +758,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -783,7 +783,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -808,7 +808,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -922,7 +922,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: f1d7261871e33d894272113833907fda136a47ca10cda977ff09e427ec4d7757
+        checksum/configmap: 4a62a976d055d7de261aa4e9dbf8e746b32f70e968d972b07d6830f37cdefa61
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'
@@ -983,8 +983,10 @@ spec:
             requests:
               cpu: 450m
               memory: 472Mi
+              ephemeral-storage: 5Gi
             limits:
               memory: 1248Mi
+              ephemeral-storage: 12Gi
           volumeMounts:
             - name: var-kusto
               mountPath: /var/kusto
@@ -1010,13 +1012,27 @@ spec:
       volumes:
         - name: var-kusto
           emptyDir:
-            sizeLimit: 12Gi
+            # Backstop for the azure_kusto output upload-file buffers. The
+            # plugin's own store_dir_limit_size (512M per output, 12 outputs)
+            # bounds aggregate usage to 6Gi; this backstop covers that plus
+            # metadata, matching the pod's ephemeral-storage limit budget
+            # (ARO-31422).
+            sizeLimit: 7Gi
         - name: sp-host
           hostPath:
             type: Directory
             path: /etc/kubernetes/
         - name: flb-storage
-          emptyDir: {}
+          emptyDir:
+            # Hard bound for fluent-bit input filesystem chunks (storage.path)
+            # and the tail/systemd offset DBs. fluent-bit v5.2.2 offers no
+            # per-input disk cap for tail/systemd (storage.max_size is rejected
+            # by these plugins — verified via --dry-run), so the emptyDir
+            # sizeLimit is the only bound on input chunk accumulation during a
+            # downstream (Kusto) outage. Exceeding it evicts the pod, which the
+            # DaemonSet replaces — bounded, unlike the previous unbounded fill
+            # that drove node DiskPressure (ARO-31422 RCA).
+            sizeLimit: 5Gi
         - name: machine-id
           hostPath:
             path: /etc/machine-id

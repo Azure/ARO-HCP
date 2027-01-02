@@ -815,6 +815,10 @@
         "memory": {
           "type": "string",
           "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)|(NONE)|(unlimited)$"
+        },
+        "ephemeralStorage": {
+          "type": "string",
+          "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)|(NONE)|(unlimited)$"
         }
       }
     },

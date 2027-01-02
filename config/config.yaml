@@ -215,8 +215,24 @@ defaults:
         requests:
           cpu: 250m
           memory: 256Mi
+          # Request sized to typical buffered footprint (input chunks +
+          # Kusto upload files are near-zero in steady state; short outages
+          # stay well under this). It anchors kubelet node-pressure eviction
+          # RANKING so the forwarder is not the first victim during
+          # DiskPressure storms — it previously lost every tiebreak because
+          # zero ephemeral-storage was requested, despite its
+          # service-lifecycle-critical priority class (ARO-31422). Note the
+          # request does not make the pod un-evictable: under severe node
+          # pressure any pod can still be evicted; it only improves ordering.
+          ephemeralStorage: 5Gi
         limits:
           memory: 1248Mi
+          # Covers the pod's configured maximum buffered footprint:
+          # flb-storage input chunks (5Gi emptyDir backstop) + aggregate
+          # Kusto output buffers (12 x 512M = 6Gi) + writable layer.
+          # Limits are not reserved by the scheduler, so this costs no node
+          # capacity beyond the request.
+          ephemeralStorage: 12Gi
     watson:
       image:
         registry: mcr.microsoft.com

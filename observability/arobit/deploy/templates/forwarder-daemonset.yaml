@@ -87,9 +87,21 @@ spec:
             requests:
               cpu: {{ .Values.forwarder.fluentbit.resources.requests.cpu }}
               memory: {{ .Values.forwarder.fluentbit.resources.requests.memory }}
-{{- if ne .Values.forwarder.fluentbit.resources.limits.memory "unlimited" }}
+{{- if .Values.forwarder.fluentbit.resources.requests.ephemeralStorage }}
+              ephemeral-storage: {{ .Values.forwarder.fluentbit.resources.requests.ephemeralStorage }}
+{{- end }}
+{{- $memLimit := .Values.forwarder.fluentbit.resources.limits.memory }}
+{{- $memLimited := and $memLimit (ne $memLimit "unlimited") }}
+{{- $ephLimit := .Values.forwarder.fluentbit.resources.limits.ephemeralStorage }}
+{{- $ephLimited := and $ephLimit (ne $ephLimit "unlimited") }}
+{{- if or $memLimited $ephLimited }}
             limits:
-              memory: {{ .Values.forwarder.fluentbit.resources.limits.memory }}
+{{- if $memLimited }}
+              memory: {{ $memLimit }}
+{{- end }}
+{{- if $ephLimited }}
+              ephemeral-storage: {{ $ephLimit }}
+{{- end }}
 {{- end }}
           volumeMounts:
             - name: var-kusto
@@ -332,13 +344,27 @@ spec:
       volumes:
         - name: var-kusto
           emptyDir:
-            sizeLimit: 12Gi
+            # Backstop for the azure_kusto output upload-file buffers. The
+            # plugin's own store_dir_limit_size (512M per output, 12 outputs)
+            # bounds aggregate usage to 6Gi; this backstop covers that plus
+            # metadata, matching the pod's ephemeral-storage limit budget
+            # (ARO-31422).
+            sizeLimit: 7Gi
         - name: sp-host
           hostPath:
             type: Directory
             path: /etc/kubernetes/
         - name: flb-storage
-          emptyDir: {}
+          emptyDir:
+            # Hard bound for fluent-bit input filesystem chunks (storage.path)
+            # and the tail/systemd offset DBs. fluent-bit v5.2.2 offers no
+            # per-input disk cap for tail/systemd (storage.max_size is rejected
+            # by these plugins — verified via --dry-run), so the emptyDir
+            # sizeLimit is the only bound on input chunk accumulation during a
+            # downstream (Kusto) outage. Exceeding it evicts the pod, which the
+            # DaemonSet replaces — bounded, unlike the previous unbounded fill
+            # that drove node DiskPressure (ARO-31422 RCA).
+            sizeLimit: 5Gi
         - name: machine-id
           hostPath:
             path: /etc/machine-id
