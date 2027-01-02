@@ -102,7 +102,7 @@ func NewManagementClusterWatchingController(
 		managementClusterLister: fleetlisters.NewManagementClusterLister(managementClusterInformer.GetIndexer()),
 	}
 	mcController := controllerutils.NewGenericWatchingController(
-		name, fleetapi.ManagementClusterResourceType, mcSyncer, ReconcileTotal,
+		name, fleetapi.ManagementClusterResourceType, mcSyncer, ReconcileTotal, nil,
 	)
 
 	// Resync only management clusters so each key is resynced once per interval,

@@ -72,7 +72,7 @@ func NewCleanupController(
 		clusterLister:     clusterLister,
 		clock:             clock,
 	}
-	controller := internalcontroller.NewGenericWatchingController(CleanupControllerName, fleetapi.DNSClaimResourceType, syncer, controllerutils.ReconcileTotal)
+	controller := internalcontroller.NewGenericWatchingController(CleanupControllerName, fleetapi.DNSClaimResourceType, syncer, controllerutils.ReconcileTotal, controllerutils.ReconcileErrors)
 	controller.AddInterestingResource(fleetapi.DNSClaimResourceType, "*")
 	utilruntime.Must(controller.QueueForInformersWithMaxDepth(time.Hour, 0, claimInformer))
 	return controller

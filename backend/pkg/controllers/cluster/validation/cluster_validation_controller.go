@@ -78,6 +78,9 @@ type clusterValidationSyncer struct {
 	// policy in trackConsecutiveUnknowns, which avoids flapping a cluster's validation status
 	// to Unknown on a transient blip.
 	consecutiveUnknownCounts *lru.Cache
+
+	// controllerName is the workqueue / metric label for this validation controller.
+	controllerName string
 }
 
 var _ controllerutils.ClusterSyncer = (*clusterValidationSyncer)(nil)
@@ -106,6 +109,7 @@ func NewNamedClusterValidationController(
 		serviceProviderClusterLister: serviceProviderClusterLister,
 		validation:                   validation,
 		consecutiveUnknownCounts:     lru.New(consecutiveUnknownCountsCacheCapacity),
+		controllerName:               name,
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -137,6 +141,9 @@ func (c *clusterValidationSyncer) SyncOnce(ctx context.Context, key controllerut
 	// Skip processing if the key is still within its cooldown window from a previous validation. All outcomes can schedule a cooldown via
 	// EarliestRetryAfter so validations run continuously without racing. Re-enqueue so the item is revisited once the cooldown expires.
 	if !c.retryCooldownChecker.CanSync(ctx, key) {
+		if c.controllerName != "" {
+			controllerutils.ReconcileCooldownSkips.WithLabelValues(c.controllerName).Inc()
+		}
 		if c.enqueueAfter != nil {
 			// Add a one-second buffer so the requeue lands strictly after the cooldown expires, avoiding a race where the item fires just before CanSync flips to true.
 			c.enqueueAfter.EnqueueAfter(key, c.retryCooldownChecker.TimeUntilReady(key)+time.Second)
