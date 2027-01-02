@@ -9,17 +9,10 @@ param aksClusterName = '{{ .mgmt.aks.name }}'
 param nodeSubnetId = '__nodeSubnetId__'
 param vnetId = '__vnetId__'
 
-// Maestro
-param maestroConsumerMIName = '{{ .maestro.agent.managedIdentityName }}'
-param maestroConsumerNamespace = '{{ .maestro.agent.k8s.namespace }}'
-param maestroConsumerServiceAccountName = '{{ .maestro.agent.k8s.serviceAccountName }}'
-
 // Mgmt Agent
 param mgmtAgentMIName = '{{ .mgmtAgent.managedIdentityName }}'
 param mgmtAgentNamespace = '{{ .mgmtAgent.k8s.namespace }}'
 param mgmtAgentServiceAccountName = '{{ .mgmtAgent.k8s.serviceAccountName }}'
-
-param maestroEventGridNamespaceId = '__maestroEventGridNamespaceId__'
 
 // Kube Applier
 param kubeApplierMIName = '{{ .kubeApplier.managedIdentityName }}'

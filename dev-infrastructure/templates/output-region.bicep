@@ -4,9 +4,6 @@ param azureMonitorWorkspaceName string
 @description('The name of the Azure Monitor Workspace (stores prometheus metrics)')
 param hcpAzureMonitorWorkspaceName string
 
-@description('The name of the eventgrid namespace for Maestro.')
-param maestroEventGridNamespacesName string
-
 @description('The name of the Cosmos DB for the RP')
 param rpCosmosDbName string
 
@@ -27,17 +24,6 @@ output monitorPrometheusQueryEndpoint string = monitor.properties.metrics.promet
 
 output hcpAzureMonitoringWorkspaceId string = hcpMonitor.id
 output hcpMonitorPrometheusQueryEndpoint string = hcpMonitor.properties.metrics.prometheusQueryEndpoint
-
-//
-//  E V E N T G R I D
-//
-
-resource maestroEventGridNamespace 'Microsoft.EventGrid/namespaces@2024-06-01-preview' existing = {
-  name: maestroEventGridNamespacesName
-}
-
-output maestroEventGridNamespaceId string = maestroEventGridNamespace.id
-output maestroEventGridNamespacesHostname string = maestroEventGridNamespace.properties.topicSpacesConfiguration.hostname
 
 //
 //  C O S M O S D B

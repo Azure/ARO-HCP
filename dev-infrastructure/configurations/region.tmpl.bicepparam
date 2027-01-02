@@ -5,12 +5,6 @@ param cxParentZoneResourceId = '__cxParentZoneResourceId__'
 param svcParentZoneResourceId = '__svcParentZoneResourceId__'
 param regionalDNSSubdomain = '{{ .dns.regionalSubdomain }}'
 
-// maestro
-param maestroEventGridNamespacesName = '{{ .maestro.eventGrid.name }}'
-param maestroEventGridMaxClientSessionsPerAuthName = {{ .maestro.eventGrid.maxClientSessionsPerAuthName }}
-param maestroEventGridPrivate = {{ .maestro.eventGrid.private }}
-param maestroCertificateIssuer = '{{ .maestro.certIssuer }}'
-
 // CosmosDB
 param rpCosmosDbName = '{{ .frontend.cosmosDB.name }}'
 param rpCosmosDbPrivate = {{ .frontend.cosmosDB.private }}

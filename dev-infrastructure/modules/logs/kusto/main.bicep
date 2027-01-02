@@ -98,7 +98,6 @@ var allServiceLogsTablesKQL = {
   ciFailurePatternControl: loadTextContent('tables/ciFailurePatternControl.kql')
   ciRunRefs: loadTextContent('tables/ciRunRefs.kql')
   ciPullRequests: loadTextContent('tables/ciPullRequests.kql')
-  maestroMqttConnections: loadTextContent('tables/maestroMqttConnections.kql')
 }
 
 // New CI tables in ServiceLogs. They are deployed together as a single ciTables
