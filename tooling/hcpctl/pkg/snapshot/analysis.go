@@ -56,21 +56,33 @@ func ConvertTestResults(results []TestResult) []TestSummary {
 	return summaries
 }
 
+func openOutputRoot(outputDir string) (*os.Root, error) {
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return nil, fmt.Errorf("failed to create snapshot directory: %w", err)
+	}
+	return os.OpenRoot(outputDir)
+}
+
 // WriteTestLogs writes the test's error and output logs to the test_logs/
 // subdirectory of the output directory. This provides the analysis agent with
 // the raw test output for inclusion in proof items.
 func WriteTestLogs(outputDir string, test *TestResult) error {
-	testDir := filepath.Join(outputDir, "test_logs")
-	if err := os.MkdirAll(testDir, 0o755); err != nil {
+	root, err := openOutputRoot(outputDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	const testDir = "test_logs"
+	if err := root.MkdirAll(testDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create test output dir: %w", err)
 	}
 	if test.Error != "" {
-		if err := os.WriteFile(filepath.Join(testDir, "error.log"), []byte(test.Error), 0o644); err != nil {
+		if err := root.WriteFile(filepath.Join(testDir, "error.log"), []byte(test.Error), 0o644); err != nil {
 			return fmt.Errorf("failed to write error log: %w", err)
 		}
 	}
 	if test.Output != "" {
-		if err := os.WriteFile(filepath.Join(testDir, "output.log"), []byte(test.Output), 0o644); err != nil {
+		if err := root.WriteFile(filepath.Join(testDir, "output.log"), []byte(test.Output), 0o644); err != nil {
 			return fmt.Errorf("failed to write output log: %w", err)
 		}
 	}
@@ -88,7 +100,12 @@ func WriteSiblingTests(outputDir string, summaries []TestSummary) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal sibling test summaries: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "sibling_tests.json"), data, 0o644); err != nil {
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.WriteFile("sibling_tests.json", data, 0o644); err != nil {
 		return fmt.Errorf("failed to write sibling_tests.json: %w", err)
 	}
 	return nil
@@ -102,21 +119,23 @@ func WriteNodeConsoleLogs(outputDir string, logs []NodeConsoleLogFile) error {
 	if len(logs) == 0 {
 		return nil
 	}
-	dir := filepath.Join(outputDir, "node_boot_logs")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	for _, log := range logs {
+		if err := ValidatePathComponent("console log filename", log.FileName); err != nil {
+			return err
+		}
+	}
+	root, err := openOutputRoot(outputDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	const dir = "node_boot_logs"
+	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create node_boot_logs dir: %w", err)
 	}
 	for _, log := range logs {
-		// Sanitize the filename to prevent path traversal: use only the
-		// base name component and reject any filename where Base() differs
-		// from the original (which would indicate embedded separators or
-		// directory components like "../" or "foo/bar").
-		safeName := filepath.Base(log.FileName)
-		if safeName != log.FileName || safeName == "." || safeName == ".." {
-			return fmt.Errorf("console log filename %q contains path separators or is invalid", log.FileName)
-		}
-		if err := os.WriteFile(filepath.Join(dir, safeName), log.Content, 0o644); err != nil {
-			return fmt.Errorf("failed to write console log %s: %w", safeName, err)
+		if err := root.WriteFile(filepath.Join(dir, log.FileName), log.Content, 0o644); err != nil {
+			return fmt.Errorf("failed to write console log %s: %w", log.FileName, err)
 		}
 	}
 	return nil
@@ -128,11 +147,16 @@ func WriteAzureLog(outputDir string, log *AzureLogFile) error {
 	if log == nil || len(log.Content) == 0 {
 		return nil
 	}
-	dir := filepath.Join(outputDir, "azure_sdk_log")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	root, err := openOutputRoot(outputDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	const dir = "azure_sdk_log"
+	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create azure_sdk_log dir: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "azure.log"), log.Content, 0o644); err != nil {
+	if err := root.WriteFile(filepath.Join(dir, "azure.log"), log.Content, 0o644); err != nil {
 		return fmt.Errorf("failed to write azure.log: %w", err)
 	}
 	return nil

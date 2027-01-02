@@ -36,9 +36,8 @@ var managementClusterQuery = querySpec{
 
 // resolveManagementCluster maps each hosted cluster's latest ReadDesire to
 // the AKS management cluster that hosts its control plane.
-func (g *Gatherer) resolveManagementCluster(
+func (p *queryPool) resolveManagementCluster(
 	ctx context.Context,
-	input GatherInput,
 	seedData queryData,
 	requests []frontendRequest,
 	discoveryDir string,
@@ -51,7 +50,7 @@ func (g *Gatherer) resolveManagementCluster(
 		return nil, nil
 	}
 
-	rows, err := g.executeQuery(ctx, managementClusterQuery, &resolverData, discoveryDir, input)
+	rows, err := p.executeQuery(ctx, managementClusterQuery, &resolverData, discoveryDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve management clusters: %w", err)
 	}

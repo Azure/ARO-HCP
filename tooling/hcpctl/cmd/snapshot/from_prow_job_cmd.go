@@ -16,6 +16,7 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,9 +161,15 @@ func (o *validatedFromProwJobOptions) run(ctx context.Context) error {
 	logger.Info("Processing tests", "count", len(tests))
 
 	// Phase 2 (per-test): Gather an enriched snapshot for each test.
+	if err := snapshotpkg.ValidatePathComponent("job name", pjCtx.ProwInfo.JobName); err != nil {
+		return err
+	}
 	var gatherErrors []error
 	for i := range tests {
 		test := &tests[i]
+		if err := snapshotpkg.ValidatePathComponent("test name", test.Name); err != nil {
+			return err
+		}
 		testName := snapshotpkg.SanitizeTestName(test.Name)
 		testOutputDir := filepath.Join(o.outputDir, pjCtx.ProwInfo.JobName, pjCtx.ProwInfo.ProwID, testName)
 
@@ -193,14 +200,7 @@ func (o *validatedFromProwJobOptions) run(ctx context.Context) error {
 		)
 	}
 
-	if len(gatherErrors) > 0 {
-		logger.Info("Some tests had errors", "errors", len(gatherErrors), "total", len(tests))
-		for _, err := range gatherErrors {
-			logger.Error(err, "Test error")
-		}
-	}
-
-	return nil
+	return errors.Join(gatherErrors...)
 }
 
 func newFromProwJobCommand() (*cobra.Command, error) {
