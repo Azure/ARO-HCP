@@ -57,6 +57,7 @@ type FirstPartyApplicationClientBuilder interface {
 	DenyAssignmentsClient(tenantID string, subscriptionID string) (DenyAssignmentsClient, error)
 	RoleAssignmentsClient(tenantID string, subscriptionID string) (RoleAssignmentsClient, error)
 	DeploymentStacksClient(tenantID, subscriptionID string) (DeploymentStacksClient, error)
+	VirtualMachineImagesClient(tenantID string, subscriptionID string) (VirtualMachineImagesClient, error)
 }
 
 type firstPartyApplicationClientBuilder struct {
@@ -168,4 +169,12 @@ func (b *firstPartyApplicationClientBuilder) DeploymentStacksClient(tenantID, su
 		return nil, err
 	}
 	return armdeploymentstacks.NewClient(subscriptionID, creds, b.options)
+}
+
+func (b *firstPartyApplicationClientBuilder) VirtualMachineImagesClient(tenantID string, subscriptionID string) (VirtualMachineImagesClient, error) {
+	creds, err := b.fpaTokenCredRetriever.RetrieveCredential(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return armcompute.NewVirtualMachineImagesClient(subscriptionID, creds, b.options)
 }

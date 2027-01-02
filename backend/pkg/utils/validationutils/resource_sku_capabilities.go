@@ -37,6 +37,9 @@ const (
 	// SKU capability that indicates whether a VM size supports Premium storage
 	// (required for a Premium_LRS OS disk).
 	computeResourceSKUCapabilityNamePremiumIO = "PremiumIO"
+	// computeResourceSKUCapabilityNameCPUArchitectureType is the Microsoft.Compute Resource SKU
+	// capability that indicates the CPU architecture of a VM size (e.g. "Arm64", "x64").
+	computeResourceSKUCapabilityNameCPUArchitectureType = "CpuArchitectureType"
 
 	// computeUsageNameTotalRegionalVCPUs is the Microsoft.Compute Usage API
 	// Name.Value for the subscription's total regional vCPU quota

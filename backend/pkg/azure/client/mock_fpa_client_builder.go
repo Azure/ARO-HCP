@@ -466,3 +466,42 @@ func (c *MockFirstPartyApplicationClientBuilderUsageClientCall) DoAndReturn(f fu
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// VirtualMachineImagesClient mocks base method.
+func (m *MockFirstPartyApplicationClientBuilder) VirtualMachineImagesClient(tenantID, subscriptionID string) (VirtualMachineImagesClient, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "VirtualMachineImagesClient", tenantID, subscriptionID)
+	ret0, _ := ret[0].(VirtualMachineImagesClient)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// VirtualMachineImagesClient indicates an expected call of VirtualMachineImagesClient.
+func (mr *MockFirstPartyApplicationClientBuilderMockRecorder) VirtualMachineImagesClient(tenantID, subscriptionID any) *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VirtualMachineImagesClient", reflect.TypeOf((*MockFirstPartyApplicationClientBuilder)(nil).VirtualMachineImagesClient), tenantID, subscriptionID)
+	return &MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall{Call: call}
+}
+
+// MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall wrap *gomock.Call
+type MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall) Return(arg0 VirtualMachineImagesClient, arg1 error) *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall) Do(f func(string, string) (VirtualMachineImagesClient, error)) *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall) DoAndReturn(f func(string, string) (VirtualMachineImagesClient, error)) *MockFirstPartyApplicationClientBuilderVirtualMachineImagesClientCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
