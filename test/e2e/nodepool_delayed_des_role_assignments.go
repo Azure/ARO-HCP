@@ -150,7 +150,6 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 			nodePoolParams.ClusterName = customerClusterName
 			nodePoolParams.NodePoolName = customerNodePoolName
 			nodePoolParams.EncryptionSetID = desResourceID
-			nodePoolParams.Tags[metadataapi.TagNodePoolValidateDiskEncryptionSetPermissions] = to.Ptr("true")
 			nodePoolParams.Tags[metadataapi.TagNodePoolMaxCreationDuration] = to.Ptr((nodePoolCreationTimeout - time.Minute).String())
 
 			vmSize, err := tc.SelectVMSize(ctx, framework.DefaultWorkerVMSizeSelector())
