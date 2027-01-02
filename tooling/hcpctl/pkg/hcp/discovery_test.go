@@ -16,11 +16,18 @@ package cluster
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
@@ -55,6 +62,9 @@ func createHostedCluster(name, namespace, clusterID, subscriptionID, resourceGro
 			Name:      name,
 			Namespace: namespace,
 			Labels:    labels,
+			Annotations: map[string]string{
+				hypershiftv1beta1.ManagedAzureResourceIDAnnotation: fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.RedHatOpenshift/hcpOpenShiftClusters/%s", subscriptionID, resourceGroup, name),
+			},
 		},
 		Spec: hypershiftv1beta1.HostedClusterSpec{
 			Platform: hypershiftv1beta1.PlatformSpec{
@@ -96,56 +106,57 @@ func createBasicHostedCluster(name, namespace, clusterID string) *hypershiftv1be
 	}
 }
 
-func TestConstructAzureResourceID(t *testing.T) {
-	testCases := []struct {
-		name           string
-		subscriptionID string
-		resourceGroup  string
-		clusterName    string
-		expectedID     string
-		expectedError  string
+func TestDiscoveryUsesAzureResourceIDAnnotation(t *testing.T) {
+	const resourceID = "/subscriptions/test-sub/resourceGroups/autoscaling-cluster/providers/Microsoft.RedHatOpenshift/hcpOpenShiftClusters/autoscaling-hcp-cluster"
+	scheme := runtime.NewScheme()
+	if err := hypershiftv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to register HostedCluster scheme: %v", err)
+	}
+	for _, tc := range []struct {
+		name        string
+		annotations map[string]string
+		wantID      string
 	}{
 		{
-			name:           "constructs valid resource ID",
-			subscriptionID: "sub-123",
-			resourceGroup:  "rg-test",
-			clusterName:    "test-cluster",
-			expectedID:     "/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.RedHatOpenshift/hcpOpenShiftClusters/test-cluster",
+			name:        "customer resource ID differs from managed resource group and internal name",
+			annotations: map[string]string{hypershiftv1beta1.ManagedAzureResourceIDAnnotation: resourceID},
+			wantID:      resourceID,
 		},
+		{name: "missing annotation does not fabricate a resource ID"},
 		{
-			name:           "empty subscription ID returns error",
-			subscriptionID: "",
-			resourceGroup:  "rg-test",
-			clusterName:    "test-cluster",
-			expectedError:  "subscription ID cannot be empty",
+			name:        "empty annotation does not fabricate a resource ID",
+			annotations: map[string]string{hypershiftv1beta1.ManagedAzureResourceIDAnnotation: ""},
 		},
-		{
-			name:           "empty resource group returns error",
-			subscriptionID: "sub-123",
-			resourceGroup:  "",
-			clusterName:    "test-cluster",
-			expectedError:  "resource group cannot be empty",
-		},
-		{
-			name:           "empty cluster name returns error",
-			subscriptionID: "sub-123",
-			resourceGroup:  "rg-test",
-			clusterName:    "",
-			expectedError:  "cluster name cannot be empty",
-		},
-	}
-
-	for _, tc := range testCases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := constructAzureResourceID(tc.subscriptionID, tc.resourceGroup, tc.clusterName)
-
-			if tc.expectedError != "" {
-				assert.Error(t, err)
-				assert.Contains(t, err.Error(), tc.expectedError)
-				assert.Empty(t, result)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, tc.expectedID, result)
+			hc := createHostedCluster("cluster", "test-ns", "cluster-id", "test-sub", "autoscaling-cluster--managed")
+			hc.Annotations = tc.annotations
+			discovery := NewDiscovery(fake.NewClientBuilder().WithScheme(scheme).WithObjects(hc).Build())
+			clusters, err := discovery.ListAllClusters(context.Background())
+			if err != nil {
+				t.Fatalf("failed to list clusters: %v", err)
+			}
+			if len(clusters) != 1 {
+				t.Fatalf("got %d clusters, want 1", len(clusters))
+			}
+			if clusters[0].ResourceID != tc.wantID {
+				t.Errorf("ResourceID = %q, want %q", clusters[0].ResourceID, tc.wantID)
+			}
+			if clusters[0].Name != "cluster" || clusters[0].Namespace != "test-ns-cluster" {
+				t.Errorf("discovery changed internal breakglass target: %+v", clusters[0])
+			}
+			if tc.wantID != "" {
+				parsedID, err := azcorearm.ParseResourceID(strings.ToUpper(tc.wantID))
+				if err != nil {
+					t.Fatalf("failed to parse resource ID: %v", err)
+				}
+				found, err := discovery.DiscoverClusterByResourceID(context.Background(), parsedID)
+				if err != nil {
+					t.Fatalf("failed to discover cluster by customer resource ID: %v", err)
+				}
+				if found != clusters[0] {
+					t.Errorf("resource ID lookup = %+v, want %+v", found, clusters[0])
+				}
 			}
 		})
 	}
@@ -345,12 +356,12 @@ func TestHostedClusterToHCPInfo(t *testing.T) {
 		{
 			name:          "missing subscription ID returns error",
 			hostedCluster: createHostedCluster("test-cluster", "test-namespace", "cluster-id", "", "rg-test"),
-			expectedError: "failed to construct Azure resource ID: subscription ID cannot be empty",
+			expectedError: "subscription ID cannot be empty",
 		},
 		{
 			name:          "missing resource group returns error",
 			hostedCluster: createHostedCluster("test-cluster", "test-namespace", "cluster-id", "sub-123", ""),
-			expectedError: "failed to construct Azure resource ID: resource group cannot be empty",
+			expectedError: "resource group cannot be empty",
 		},
 	}
 

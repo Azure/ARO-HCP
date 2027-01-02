@@ -17,6 +17,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/go-logr/logr"
 
@@ -32,7 +33,7 @@ type HCPInfo struct {
 	ID                string `json:"id" yaml:"id"`                               // Cluster ID from api.openshift.com/id label
 	Name              string `json:"name" yaml:"name"`                           // Cluster name from metadata.name
 	Namespace         string `json:"namespace" yaml:"namespace"`                 // Base namespace from metadata.namespace
-	ResourceID        string `json:"resourceId" yaml:"resourceId"`               // Azure resource ID if available
+	ResourceID        string `json:"resourceId" yaml:"resourceId"`               // Customer Azure resource ID from the HostedCluster annotation, if available
 	SubscriptionID    string `json:"subscriptionId" yaml:"subscriptionId"`       // Azure subscription ID from spec.platform.azure.subscriptionID
 	ResourceGroupName string `json:"resourceGroupName" yaml:"resourceGroupName"` // Azure resource group from spec.platform.azure.resourceGroup
 }
@@ -115,23 +116,20 @@ func processListAllClustersResults(ctx context.Context, items []hypershiftv1beta
 }
 
 // DiscoverClusterByResourceID finds cluster information by its Azure resource ID.
-// It uses the cluster name from the resource ID to filter HostedClusters, then
-// validates the subscription ID and resource group to ensure an exact match.
+// It matches the customer resource ID annotation rather than the internal HostedCluster name.
 func (d *Discovery) DiscoverClusterByResourceID(ctx context.Context, resourceID *azcorearm.ResourceID) (HCPInfo, error) {
-	clusterName := resourceID.Name
-	if clusterName == "" {
+	if resourceID.Name == "" {
 		return HCPInfo{}, fmt.Errorf("cluster name cannot be empty in resource ID")
 	}
 
-	// List all HostedClusters with the matching name
-	labelSelector := client.MatchingLabels{"api.openshift.com/name": clusterName}
+	// The internal HostedCluster name can differ from the customer-facing ARM name.
 	hcList := &hypershiftv1beta1.HostedClusterList{}
-	if err := d.ctrlClient.List(ctx, hcList, labelSelector); err != nil {
+	if err := d.ctrlClient.List(ctx, hcList); err != nil {
 		return HCPInfo{}, fmt.Errorf("failed to list HostedClusters: %w", err)
 	}
 
 	return findHCPInfoByPredicate(ctx, hcList.Items, func(hcpInfo HCPInfo) bool {
-		return hcpInfo.ResourceID == resourceID.String()
+		return strings.EqualFold(hcpInfo.ResourceID, resourceID.String())
 	})
 }
 
@@ -186,10 +184,16 @@ func hostedClusterToHCPInfo(hostedCluster *hypershiftv1beta1.HostedCluster) (HCP
 	subscriptionID := hostedCluster.Spec.Platform.Azure.SubscriptionID
 	resourceGroup := hostedCluster.Spec.Platform.Azure.ResourceGroupName
 
-	resourceID, err := constructAzureResourceID(subscriptionID, resourceGroup, clusterName)
-	if err != nil {
-		return HCPInfo{}, fmt.Errorf("failed to construct Azure resource ID: %w", err)
+	if subscriptionID == "" {
+		return HCPInfo{}, fmt.Errorf("subscription ID cannot be empty")
 	}
+	if resourceGroup == "" {
+		return HCPInfo{}, fmt.Errorf("resource group cannot be empty")
+	}
+
+	// The platform resource group and metadata name identify managed infrastructure,
+	// not the customer ARM resource. Only the annotation contains the full resource ID.
+	resourceID := hostedCluster.Annotations[hypershiftv1beta1.ManagedAzureResourceIDAnnotation]
 
 	return HCPInfo{
 		Name:              clusterName,
@@ -199,20 +203,4 @@ func hostedClusterToHCPInfo(hostedCluster *hypershiftv1beta1.HostedCluster) (HCP
 		SubscriptionID:    subscriptionID,
 		ResourceGroupName: resourceGroup,
 	}, nil
-}
-
-func constructAzureResourceID(subscriptionID, resourceGroup, clusterName string) (string, error) {
-	if subscriptionID == "" {
-		return "", fmt.Errorf("subscription ID cannot be empty")
-	}
-	if resourceGroup == "" {
-		return "", fmt.Errorf("resource group cannot be empty")
-	}
-	if clusterName == "" {
-		return "", fmt.Errorf("cluster name cannot be empty")
-	}
-	return fmt.Sprintf(
-		"/subscriptions/%s/resourceGroups/%s/providers/Microsoft.RedHatOpenshift/hcpOpenShiftClusters/%s",
-		subscriptionID, resourceGroup, clusterName,
-	), nil
 }
