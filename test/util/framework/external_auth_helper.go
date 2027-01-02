@@ -119,10 +119,25 @@ func buildEntraExternalAuth20240610(tenantID, appID string, params ExternalAuthP
 // SetupEntraExternalAuth20240610 registers a test-managed application and service principal
 // and waits for their ExternalAuth resource to reach Succeeded. The username claim
 // should identify the service principal by its object ID when using the grant helpers.
+// With policy None, resolve the platform-selected Subject before granting access.
 func (tc *perItOrDescribeTestContext) SetupEntraExternalAuth20240610(ctx context.Context, resourceGroup, cluster, authName string, params ExternalAuthParams20240610) (*EntraExternalAuthContext, error) {
-	if params.PrefixPolicy != hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix && params.PrefixPolicy != hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix {
-		return nil, fmt.Errorf("expected Prefix or NoPrefix to determine the Entra subject, got %q", params.PrefixPolicy)
+	if !slices.Contains(hcpsdk20240610preview.PossibleUsernameClaimPrefixPolicyValues(), params.PrefixPolicy) {
+		return nil, fmt.Errorf("unsupported Entra username prefix policy %q", params.PrefixPolicy)
 	}
+	auth, err := tc.provisionEntraExternalAuth20240610(ctx, resourceGroup, cluster, authName, params)
+	if err != nil {
+		return nil, err
+	}
+	switch params.PrefixPolicy {
+	case hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix:
+		auth.Subject = auth.SP.ID
+	case hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix:
+		auth.Subject = params.SubjectPrefix + auth.SP.ID
+	}
+	return auth, nil
+}
+
+func (tc *perItOrDescribeTestContext) provisionEntraExternalAuth20240610(ctx context.Context, resourceGroup, cluster, authName string, params ExternalAuthParams20240610) (*EntraExternalAuthContext, error) {
 	tenantID := tc.TenantID()
 	if tenantID == "" {
 		return nil, errors.New("tenant ID is required for Entra authentication")
@@ -160,22 +175,20 @@ func (tc *perItOrDescribeTestContext) SetupEntraExternalAuth20240610(ctx context
 	if state := *result.Properties.ProvisioningState; state != hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded {
 		return nil, fmt.Errorf("external auth %q provisioning state is %q, expected Succeeded", authName, state)
 	}
-	subject := sp.ID
-	if params.PrefixPolicy == hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix {
-		subject = params.SubjectPrefix + sp.ID
-	}
 	return &EntraExternalAuthContext{
 		App:          app,
 		SP:           sp,
 		Credential:   credential,
 		ClientSecret: password.SecretText,
-		Subject:      subject,
 		Scope:        app.AppID + "/.default",
 	}, nil
 }
 
 // GrantClusterRole creates a named cluster role binding for the external subject.
 func (auth *EntraExternalAuthContext) GrantClusterRole(ctx context.Context, bindingName, clusterRoleName string, adminRESTConfig *rest.Config) error {
+	if auth.Subject == "" {
+		return errors.New("resolve the Entra subject before granting a cluster role")
+	}
 	return CreateClusterRoleBindingForSubject(ctx, bindingName, auth.Subject, clusterRoleName, adminRESTConfig)
 }
 
