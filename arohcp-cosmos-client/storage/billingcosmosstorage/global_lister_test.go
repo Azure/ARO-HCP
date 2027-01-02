@@ -23,13 +23,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestBillingGlobalListers verifies that BillingGlobalListers exposes a billing document global lister.
+// TestBillingGlobalListers verifies that BillingGlobalListers exposes a billing record global lister.
 func TestBillingGlobalListers(t *testing.T) {
 	gl := &cosmosBillingGlobalListers{
 		billing: nil,
 	}
-	lister := gl.BillingDocs()
-	require.NotNil(t, lister, "BillingDocs() should return a non-nil cosmosstorageutils.GlobalLister")
+	lister := gl.BillingRecords()
+	require.NotNil(t, lister, "BillingRecords() should return a non-nil cosmosstorageutils.GlobalLister")
 }
 
 func TestOrphanedSinceSerialization(t *testing.T) {
@@ -44,12 +44,12 @@ func TestOrphanedSinceSerialization(t *testing.T) {
 		{name: "clear candidate", wantJSON: `{"condition":"FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)","operations":[{"op":"set","path":"/orphanedSince","value":null}]}`, wantDocumentJSON: `{"creationTime":"0001-01-01T00:00:00Z"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var patch BillingDocumentPatchOperations
+			var patch billingDocumentPatchOperations
 			patch.SetOrphanedSince(tc.since)
 			payload, err := json.Marshal(patch)
 			require.NoError(t, err)
 			require.JSONEq(t, tc.wantJSON, string(payload))
-			doc := &BillingDocument{OrphanedSince: tc.since}
+			doc := &billingDocument{OrphanedSince: tc.since}
 			copy := doc.DeepCopy()
 			if tc.since != nil {
 				require.NotSame(t, doc.OrphanedSince, copy.OrphanedSince)
@@ -57,7 +57,7 @@ func TestOrphanedSinceSerialization(t *testing.T) {
 			encoded, err := json.Marshal(copy)
 			require.NoError(t, err)
 			require.JSONEq(t, tc.wantDocumentJSON, string(encoded))
-			var roundTrip BillingDocument
+			var roundTrip billingDocument
 			require.NoError(t, json.Unmarshal(encoded, &roundTrip))
 			if diff := cmp.Diff(tc.since, roundTrip.OrphanedSince); diff != "" {
 				t.Fatalf("orphanedSince (-want +got):\n%s", diff)

@@ -17,27 +17,27 @@ package billingcosmosstoragetesting
 import (
 	"context"
 
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 )
 
-// mockBillingGlobalLister lists all billing documents across all partitions.
+// mockBillingGlobalLister lists all billing records across all partitions.
 type mockBillingGlobalLister struct {
 	store *mockBillingStore
 }
 
-func (l *mockBillingGlobalLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingcosmosstorage.BillingDocument], error) {
+func (l *mockBillingGlobalLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingapi.BillingRecord], error) {
 	l.store.mu.RLock()
 	defer l.store.mu.RUnlock()
 
-	var ids []string
-	var items []*billingcosmosstorage.BillingDocument
+	var names []string
+	var records []*billingapi.BillingRecord
 
-	for id, doc := range l.store.docs {
-		ids = append(ids, id)
-		items = append(items, doc)
+	for name, record := range l.store.records {
+		names = append(names, name)
+		records = append(records, record.DeepCopy())
 	}
 
-	return corecosmosstoragetesting.NewMockIterator(ids, items), nil
+	return corecosmosstoragetesting.NewMockIterator(names, records), nil
 }

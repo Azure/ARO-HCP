@@ -201,11 +201,11 @@ func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation
 	if operation.BillingDocumentID == "" {
 		return operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
 	}
-	doc, err := c.billingLister.GetByID(ctx, operation.BillingDocumentID)
+	record, err := c.billingLister.GetByID(ctx, operation.BillingDocumentID)
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("read linked billing document %q: %w", operation.BillingDocumentID, err))
 	}
-	if !controllerutil.ResourceIDsEqual(doc.ResourceID, operation.ExternalID) {
+	if !controllerutil.ResourceIDsEqual(record.ClusterResourceID, operation.ExternalID) {
 		// Unlike a missing document or cutoff, a different identity is not cache
 		// lag. Fail the operation rather than retrying an invalid link forever.
 		utils.LoggerFromContext(ctx).Error(fmt.Errorf("linked billing document %q has a different resource identity", operation.BillingDocumentID), "Cannot complete cluster deletion")
@@ -214,12 +214,12 @@ func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation
 			Message: "An internal error occurred while completing cluster deletion.",
 		}, operationbase.PostAsyncNotificationFn(c.notificationClient))
 	}
-	if doc.DeletionTime == nil || doc.DeletionTime.IsZero() {
+	if record.DeletionTime == nil || record.DeletionTime.IsZero() {
 		// Cluster removal follows the billing write, but the informer can lag.
 		// Retry instead of publishing a different customer-visible endpoint.
 		return utils.TrackError(fmt.Errorf("linked billing document %q has no deletion timestamp yet", operation.BillingDocumentID))
 	}
-	return operationbase.SetDeleteOperationAsCompletedAt(ctx, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient), *doc.DeletionTime)
+	return operationbase.SetDeleteOperationAsCompletedAt(ctx, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient), *record.DeletionTime)
 }
 
 func (c *operationClusterDelete) shouldReconcileOperationAndResourceStatus(cluster *coreapi.Cluster) bool {

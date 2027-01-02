@@ -398,7 +398,7 @@ func registerOperationClusterDeleteController() controllerconfig.ControllerRegis
 
 func instantiateOperationClusterDeleteController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	activeOperationInformer, _ := controllerContext.BackendInformers.ActiveOperations()
-	_, billingLister := controllerContext.BackendInformers.BillingDocs()
+	_, billingLister := controllerContext.BackendInformers.BillingRecords()
 	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
 	_, unionApplyDesireLister := controllerContext.UnionKubeApplierInformers.ApplyDesires()
 	return clusteroperations.NewOperationClusterDeleteController(
