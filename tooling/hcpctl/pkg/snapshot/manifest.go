@@ -200,29 +200,25 @@ func directoryLayout() map[string]string {
 
 // WriteManifest serializes the manifest to a manifest.json file in the given directory.
 func WriteManifest(dir string, manifest *Manifest) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open snapshot directory: %w", err)
+	}
+	defer root.Close()
+	return writeManifest(root, ".", manifest)
+}
+
+func writeManifest(root *os.Root, dir string, manifest any) error {
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal manifest: %w", err)
 	}
-	path := filepath.Join(dir, "manifest.json")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("failed to write manifest to %s: %w", path, err)
-	}
-	return nil
-}
-
-// writePhaseManifest serializes a phase manifest to a manifest.json file.
-func writePhaseManifest(dir string, phase *PhaseManifest) error {
-	data, err := json.MarshalIndent(phase, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal phase manifest: %w", err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create phase directory %s: %w", dir, err)
 	}
 	path := filepath.Join(dir, "manifest.json")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("failed to write phase manifest to %s: %w", path, err)
+	if err := root.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("failed to write manifest to %s: %w", path, err)
 	}
 	return nil
 }

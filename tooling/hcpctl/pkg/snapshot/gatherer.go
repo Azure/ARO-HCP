@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/go-logr/logr"
 
@@ -155,34 +156,45 @@ func computePhases(input GatherInput) []phaseSpec {
 // Gatherer produces structured diagnostic data directories by running
 // a dependency chain of Kusto queries against Azure Data Explorer.
 type Gatherer struct {
-	client *azkustodata.Client
+	executeKQLOnce func(ctx context.Context, kqlStr, database string, timeout time.Duration) ([]resultRow, error)
 }
 
 // NewGatherer creates a new Gatherer with the given Kusto SDK client.
 func NewGatherer(client *azkustodata.Client) *Gatherer {
-	return &Gatherer{client: client}
+	return &Gatherer{executeKQLOnce: func(ctx context.Context, kqlStr, database string, timeout time.Duration) ([]resultRow, error) {
+		return executeKQLOnce(ctx, client, kqlStr, database, timeout)
+	}}
 }
 
-// resourceKey returns the deduplication key for a resource.
-func resourceKey(data queryData) string {
-	if data.ResourceType == "" {
-		return ""
+// resourceKey is both the deduplication key and the path relative to resources/.
+// ARM types consist of a namespace and slash-delimited child types. Validate
+// each part before formatting the type as a single snapshot directory name.
+func resourceKey(resourceType, resourceName string) (string, error) {
+	parts := strings.Split(resourceType, "/")
+	for _, part := range parts {
+		if err := ValidatePathComponent("resource_type", part); err != nil {
+			return "", err
+		}
 	}
-	return sanitizePath(data.ResourceType) + "/" + sanitizePath(data.ResourceName)
-}
-
-// resourceDir returns the output directory for a resource within a base directory.
-// When resource type is unknown, correlationID is used to produce a unique path.
-func resourceDir(baseDir string, data queryData, correlationID string) string {
-	if data.ResourceType == "" {
-		return filepath.Join(baseDir, "resources", "unknown", sanitizePath(correlationID))
+	typeDir := strings.ToLower(strings.Join(parts, "_"))
+	// ARM actions on a cluster have no resource name of their own.
+	if resourceName == "" {
+		switch strings.ToLower(resourceType) {
+		case "microsoft.redhatopenshift/hcpopenshiftclusters/requestadmincredential",
+			"microsoft.redhatopenshift/hcpopenshiftclusters/revokecredentials":
+			return typeDir, nil
+		}
 	}
-	return filepath.Join(baseDir, "resources", sanitizePath(data.ResourceType), sanitizePath(data.ResourceName))
+	if err := ValidatePathComponent("resource_name", resourceName); err != nil {
+		return "", err
+	}
+	return typeDir + "/" + strings.ToLower(resourceName), nil
 }
 
 // trackedRequest holds per-request discovery data and the original frontend request.
 type trackedRequest struct {
 	req           frontendRequest
+	dirName       string
 	data          queryData
 	cachedResults map[string][]resultRow // keyed by querySpec.key()
 }
@@ -258,12 +270,17 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 		return nil, nil, fmt.Errorf("invalid GatherInput: %w", err)
 	}
 
-	logger := logr.FromContextOrDiscard(ctx)
+	logger, err := logr.FromContext(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("logger not found in context: %w", err)
+	}
 	report := &VerificationReport{}
 
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return nil, nil, fmt.Errorf("failed to create output directory: %w", err)
+	root, err := openOutputRoot(outputDir)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer root.Close()
 
 	// Build seed queryData for discovery (full time window).
 	seedData := queryData{
@@ -286,12 +303,13 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	// Phase-independent discovery
 	// =========================================================================
 
-	discoveryDir := filepath.Join(outputDir, "discovery")
+	const discoveryDir = "discovery"
+	pool := &queryPool{gatherer: g, input: input, root: root}
 
 	// Discover frontend requests first. This query only needs the service
 	// cluster filter, and its results identify the cluster whose placement
 	// must be resolved before management-side queries can be scoped.
-	if _, err := g.executeQuery(ctx, frontendRequestQuery, &seedData, discoveryDir, input); err != nil {
+	if _, err := pool.executeQuery(ctx, frontendRequestQuery, &seedData, discoveryDir); err != nil {
 		return nil, nil, fmt.Errorf("context query %s failed: %w", frontendRequestQuery.key(), err)
 	}
 
@@ -303,13 +321,14 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	}
 
 	if input.ServiceClusterName != "" {
-		managementClusterNames, err := g.resolveManagementCluster(ctx, input, seedData, requests, discoveryDir)
+		managementClusterNames, err := pool.resolveManagementCluster(ctx, seedData, requests, discoveryDir)
 		if err != nil {
 			return nil, nil, err
 		}
 		input.ManagementClusterName = ""
 		input.ManagementClusterNames = managementClusterNames
 		input.ManagementClusterPlacementResolved = true
+		pool.input = input
 		seedData.ManagementClusterName = ""
 		seedData.ManagementClusterNames = managementClusterNames
 		seedData.ManagementClusterPlacementResolved = true
@@ -319,15 +338,16 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	// Run the remaining context queries now that management-cluster placement
 	// is known.
 	for _, q := range scopedContextQueries {
-		if _, err := g.executeQuery(ctx, q, &seedData, discoveryDir, input); err != nil {
+		if _, err := pool.executeQuery(ctx, q, &seedData, discoveryDir); err != nil {
 			return nil, nil, fmt.Errorf("context query %s failed: %w", q.key(), err)
 		}
 	}
 
-	pool := &queryPool{gatherer: g, input: input}
-
 	// Run per-request and per-resource discovery.
-	trackedReqs, resources, resourceOrder := g.runDiscovery(ctx, pool, seedData, requests, discoveryDir, report, logger)
+	resources, resourceOrder, err := g.runDiscovery(ctx, pool, seedData, requests, discoveryDir, report, logger)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
@@ -357,14 +377,16 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 			return nil, nil, ctx.Err()
 		}
 
-		phaseDir := filepath.Join(outputDir, phase.name)
 		logger.Info("Gathering phase", "phase", phase.name, "start", phase.start.Format(time.RFC3339), "end", phase.end.Format(time.RFC3339))
 
-		phaseManifest := g.gatherPhase(ctx, pool, input, phase, phaseDir, resources, resourceOrder, trackedReqs, report, logger)
+		phaseManifest, err := g.gatherPhase(ctx, pool, input, phase, resources, resourceOrder, report, logger)
+		if err != nil {
+			return nil, nil, err
+		}
 		manifest.Phases = append(manifest.Phases, *phaseManifest)
 
-		if err := writePhaseManifest(phaseDir, phaseManifest); err != nil {
-			logger.Error(err, "Failed to write phase manifest", "phase", phase.name)
+		if err := writeManifest(root, phase.name, phaseManifest); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -372,7 +394,7 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	for _, key := range resourceOrder {
 		rs := resources[key]
 		for _, tr := range rs.requests {
-			reqSuite := key + "/" + tr.req.Method + "-" + tr.req.ClientRequestID
+			reqSuite := key + "/" + tr.dirName
 			for _, q := range queriesByCategory(categoryRequestDiscovery) {
 				if q.ready != nil && !q.ready(tr.data) {
 					recordVerification(report, reqSuite, q, tr.data, 0, true)
@@ -384,7 +406,7 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 		}
 	}
 
-	if err := WriteManifest(outputDir, manifest); err != nil {
+	if err := writeManifest(root, ".", manifest); err != nil {
 		return nil, nil, err
 	}
 
@@ -392,8 +414,8 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 }
 
 // runDiscovery executes request-level and resource-level discovery queries,
-// writing output to the discovery directory. Returns the tracked requests,
-// deduplicated resources, and resource ordering.
+// writing output to the discovery directory. Returns the deduplicated resources
+// and resource ordering.
 func (g *Gatherer) runDiscovery(
 	ctx context.Context,
 	pool *queryPool,
@@ -402,18 +424,35 @@ func (g *Gatherer) runDiscovery(
 	discoveryDir string,
 	report *VerificationReport,
 	logger logr.Logger,
-) ([]trackedRequest, map[string]*resourceState, []string) {
+) (map[string]*resourceState, []string, error) {
 	type trackedRequestWithMu struct {
 		trackedRequest
-		mu *sync.Mutex
+		mu          *sync.Mutex
+		resourceKey string
 	}
 	var trackedReqs []trackedRequestWithMu
 	discoveryQueries := queriesByCategory(categoryRequestDiscovery)
 
 	for _, req := range requests {
+		if err := ValidatePathComponent("method", req.Method); err != nil {
+			return nil, nil, err
+		}
 		isMutating := req.Method == "PUT" || req.Method == "POST" || req.Method == "PATCH" || req.Method == "DELETE"
 		if !isMutating {
 			continue
+		}
+		if req.ClientRequestID != "" {
+			if err := ValidatePathComponent("client_request_id", req.ClientRequestID); err != nil {
+				return nil, nil, err
+			}
+		}
+		var key string
+		if req.ResourceType != "" {
+			var err error
+			key, err = resourceKey(req.ResourceType, req.ResourceName)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 
 		reqData := seedData // copy seed values
@@ -434,7 +473,8 @@ func (g *Gatherer) runDiscovery(
 				data:          reqData,
 				cachedResults: make(map[string][]resultRow),
 			},
-			mu: &sync.Mutex{},
+			mu:          &sync.Mutex{},
+			resourceKey: key,
 		})
 	}
 
@@ -451,7 +491,9 @@ func (g *Gatherer) runDiscovery(
 	}
 
 	logger.V(1).Info("Running request discovery", "requests", len(trackedReqs), "queries", len(pool1Items))
-	pool.runPool(ctx, pool1Items)
+	if err := pool.runPool(ctx, pool1Items); err != nil {
+		return nil, nil, err
+	}
 
 	// Populate cachedResults from pool1 items.
 	itemIdx := 0
@@ -526,9 +568,17 @@ func (g *Gatherer) runDiscovery(
 
 	for i := range trackedReqs {
 		tr := &trackedReqs[i]
-		key := resourceKey(tr.data)
+		// Discovery can resolve a missing client request ID from a correlation ID.
+		if tr.req.ClientRequestID == "" {
+			if err := ValidatePathComponent("client_request_id", tr.data.ClientRequestID); err != nil {
+				return nil, nil, err
+			}
+			tr.req.ClientRequestID = tr.data.ClientRequestID
+		}
+		tr.dirName = tr.req.Method + "-" + tr.req.ClientRequestID
+		key := tr.resourceKey
 		if key == "" {
-			key = "unknown/" + tr.req.ClientRequestID
+			key = "unknown/" + strings.ToLower(tr.req.ClientRequestID)
 		}
 		if _, ok := resources[key]; !ok {
 			resData := tr.data
@@ -568,7 +618,10 @@ func (g *Gatherer) runDiscovery(
 				continue
 			}
 
-			key := sanitizePath(resType) + "/" + sanitizePath(parsed.Name)
+			key, err := resourceKey(resType, parsed.Name)
+			if err != nil {
+				return nil, nil, err
+			}
 			if _, ok := resources[key]; !ok {
 				resData := seedData
 				resData.SubscriptionID = cosmosDiscoveryData.SubscriptionID
@@ -606,11 +659,7 @@ func (g *Gatherer) runDiscovery(
 
 	for _, key := range resourceOrder {
 		rs := resources[key]
-		var fallbackID string
-		if len(rs.requests) > 0 {
-			fallbackID = rs.requests[0].req.ClientRequestID
-		}
-		resDir := resourceDir(discoveryDir, rs.data, fallbackID)
+		resDir := filepath.Join(discoveryDir, "resources", key)
 
 		allClientErrors := len(rs.requests) > 0
 		for _, tr := range rs.requests {
@@ -635,14 +684,18 @@ func (g *Gatherer) runDiscovery(
 		// Write cached request discovery output.
 		for i := range rs.requests {
 			tr := &rs.requests[i]
-			reqDir := filepath.Join(resDir, "requests", tr.req.Method+"-"+tr.req.ClientRequestID)
+			reqDir := filepath.Join(resDir, "requests", tr.dirName)
 			traceData := tr.data
 			mergeResourceData(&traceData, rs.data)
 
 			for _, q := range queriesByCategory(categoryRequestDiscovery) {
 				cached := tr.cachedResults[q.key()]
-				if err := writeQueryOutput(q, traceData, reqDir, cached); err != nil {
-					logger.Error(err, "Failed to write request discovery output", "query", q.key())
+				rendered, err := renderQuery(q.templatePath, traceData)
+				if err != nil {
+					return nil, nil, fmt.Errorf("query %s: %w", q.key(), err)
+				}
+				if err := writeQueryOutput(pool.root, q, reqDir, rendered, cached); err != nil {
+					return nil, nil, err
 				}
 			}
 			tr.data = traceData
@@ -650,7 +703,9 @@ func (g *Gatherer) runDiscovery(
 	}
 
 	logger.V(1).Info("Running resource discovery", "items", len(pool2Items))
-	pool.runPool(ctx, pool2Items)
+	if err := pool.runPool(ctx, pool2Items); err != nil {
+		return nil, nil, err
+	}
 
 	// Record verification for resource discovery.
 	for i := range pool2Items {
@@ -665,13 +720,7 @@ func (g *Gatherer) runDiscovery(
 		}
 	}
 
-	// Flatten trackedReqs for return.
-	flat := make([]trackedRequest, len(trackedReqs))
-	for i := range trackedReqs {
-		flat[i] = trackedReqs[i].trackedRequest
-	}
-
-	return flat, resources, resourceOrder
+	return resources, resourceOrder, nil
 }
 
 // gatherPhase runs all non-discovery queries for a single phase, writing output
@@ -682,14 +731,12 @@ func (g *Gatherer) gatherPhase(
 	pool *queryPool,
 	input GatherInput,
 	phase phaseSpec,
-	phaseDir string,
 	resources map[string]*resourceState,
 	resourceOrder []string,
-	allTrackedReqs []trackedRequest,
 	report *VerificationReport,
 	logger logr.Logger,
-) *PhaseManifest {
-
+) (*PhaseManifest, error) {
+	phaseDir := phase.name
 	phaseManifest := &PhaseManifest{
 		Name:  phase.name,
 		Dir:   phase.name,
@@ -711,11 +758,8 @@ func (g *Gatherer) gatherPhase(
 			}
 		}
 
-		var fallbackID string
-		if len(rs.requests) > 0 {
-			fallbackID = rs.requests[0].req.ClientRequestID
-		}
-		resDir := resourceDir(phaseDir, rs.data, fallbackID)
+		relDir := filepath.Join("resources", key)
+		resDir := filepath.Join(phaseDir, relDir)
 
 		// Build phase-scoped queryData for this resource.
 		phaseData := rs.data
@@ -785,8 +829,8 @@ func (g *Gatherer) gatherPhase(
 				continue
 			}
 
-			reqDir := filepath.Join(resDir, "requests", tr.req.Method+"-"+tr.req.ClientRequestID)
-			reqSuite := phase.name + "/" + key + "/" + tr.req.Method + "-" + tr.req.ClientRequestID
+			reqDir := filepath.Join(resDir, "requests", tr.dirName)
+			reqSuite := phase.name + "/" + key + "/" + tr.dirName
 
 			// Trace queries use full time window so we get the complete request lifecycle.
 			traceData := tr.data
@@ -825,13 +869,12 @@ func (g *Gatherer) gatherPhase(
 
 		// Build resource entry for phase manifest.
 		if rs.data.ResourceType != "" {
-			relDir, _ := filepath.Rel(phaseDir, resDir)
 			var requestInfos []RequestInfo
 			for _, tr := range rs.requests {
 				if !g.requestInPhase(tr.req, phase) {
 					continue
 				}
-				reqRelDir := filepath.Join(relDir, "requests", tr.req.Method+"-"+tr.req.ClientRequestID)
+				reqRelDir := filepath.Join(relDir, "requests", tr.dirName)
 				requestInfos = append(requestInfos, RequestInfo{
 					ClientRequestID: tr.req.ClientRequestID,
 					CorrelationID:   tr.req.CorrelationID,
@@ -886,7 +929,9 @@ func (g *Gatherer) gatherPhase(
 	}
 
 	logger.V(1).Info("Running phase queries", "phase", phase.name, "items", len(poolItems))
-	pool.runPool(ctx, poolItems)
+	if err := pool.runPool(ctx, poolItems); err != nil {
+		return nil, err
+	}
 
 	// Record verification results from phase pool items.
 	for i := range poolItems {
@@ -901,7 +946,7 @@ func (g *Gatherer) gatherPhase(
 		}
 	}
 
-	return phaseManifest
+	return phaseManifest, nil
 }
 
 // requestInPhase returns true if the request's timestamp falls within the phase window.
@@ -1071,91 +1116,53 @@ func composeOutput(readme string, rendered string, rows []resultRow) string {
 	return buf.String()
 }
 
-// executeQuery renders and executes a single query spec, writes a combined
-// output file (<queryName>.md), and returns the result rows for
-// dependency resolution.
-func (g *Gatherer) executeQuery(ctx context.Context, q querySpec, data *queryData, baseDir string, input GatherInput) ([]resultRow, error) {
-	logger := logr.FromContextOrDiscard(ctx)
+var errQueryOutput = errors.New("failed to write snapshot query output")
+
+// executeQuery defers writing request discovery results until the resource is known.
+func (p *queryPool) executeQuery(ctx context.Context, q querySpec, data *queryData, baseDir string) ([]resultRow, error) {
+	logger, err := logr.FromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("logger not found in context: %w", err)
+	}
 
 	rendered, err := renderQuery(q.templatePath, *data)
 	if err != nil {
 		return nil, fmt.Errorf("query %s: %w", q.key(), err)
 	}
 
-	db := input.databaseFor(q.database)
-
-	rows, err := g.executeKQL(ctx, rendered, db, input.QueryTimeout)
+	db := p.input.databaseFor(q.database)
+	rows, err := p.gatherer.executeKQL(ctx, rendered, db, p.input.QueryTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("query %s failed: %w", q.key(), err)
 	}
 
-	// Write combined output file: README + query + results.
+	if baseDir != "" {
+		if err := writeQueryOutput(p.root, q, baseDir, rendered, rows); err != nil {
+			return nil, fmt.Errorf("%w for %s: %w", errQueryOutput, q.key(), err)
+		}
+	}
+	logger.V(1).Info("Query complete", "query", q.key(), "rows", len(rows), "outputDir", baseDir)
+	return rows, nil
+}
+
+// writeQueryOutput writes both cached discovery and live query results below root.
+func writeQueryOutput(root *os.Root, q querySpec, baseDir, rendered string, rows []resultRow) error {
+	if err := ValidatePathComponent("component", q.component); err != nil {
+		return err
+	}
+	if err := ValidatePathComponent("query name", q.queryName); err != nil {
+		return err
+	}
+
 	outDir := filepath.Join(baseDir, q.component)
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, fmt.Errorf("failed to create output directory: %w", err)
+	if err := root.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
 	readme := readQueryReadme(q)
 	md := composeOutput(readme, rendered, rows)
 	mdFile := filepath.Join(outDir, q.queryName+".md")
-	if err := os.WriteFile(mdFile, []byte(md), 0o644); err != nil {
-		return nil, fmt.Errorf("failed to write output: %w", err)
-	}
-
-	if len(rows) > 0 {
-		logger.V(1).Info("Wrote query output", "query", q.key(), "rows", len(rows), "file", mdFile)
-	} else {
-		logger.V(1).Info("Query returned no results", "query", q.key())
-	}
-
-	return rows, nil
-}
-
-// executeQueryToDir renders and executes a query but does not write output files.
-// It is used when we need to run a query for its storeResult side effects but
-// don't yet know the output directory (e.g. request discovery before resource is known).
-func (g *Gatherer) executeQueryToDir(ctx context.Context, q querySpec, data *queryData, _ string, input GatherInput) ([]resultRow, error) {
-	logger := logr.FromContextOrDiscard(ctx)
-
-	rendered, err := renderQuery(q.templatePath, *data)
-	if err != nil {
-		return nil, fmt.Errorf("query %s: %w", q.key(), err)
-	}
-
-	db := input.databaseFor(q.database)
-
-	rows, err := g.executeKQL(ctx, rendered, db, input.QueryTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("query %s failed: %w", q.key(), err)
-	}
-
-	if len(rows) > 0 {
-		logger.V(1).Info("Query returned results (deferred write)", "query", q.key(), "rows", len(rows))
-	} else {
-		logger.V(1).Info("Query returned no results", "query", q.key())
-	}
-
-	return rows, nil
-}
-
-// writeQueryOutput renders a query template and writes a combined output file
-// using previously cached results, avoiding re-execution against Kusto.
-// Used to write request discovery output after the resource directory is known.
-func writeQueryOutput(q querySpec, data queryData, baseDir string, cachedRows []resultRow) error {
-	rendered, err := renderQuery(q.templatePath, data)
-	if err != nil {
-		return fmt.Errorf("query %s: %w", q.key(), err)
-	}
-
-	outDir := filepath.Join(baseDir, q.component)
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create output directory: %w", err)
-	}
-
-	readme := readQueryReadme(q)
-	md := composeOutput(readme, rendered, cachedRows)
-	mdFile := filepath.Join(outDir, q.queryName+".md")
-	if err := os.WriteFile(mdFile, []byte(md), 0o644); err != nil {
+	if err := root.WriteFile(mdFile, []byte(md), 0o644); err != nil {
 		return fmt.Errorf("failed to write output: %w", err)
 	}
 
@@ -1211,14 +1218,14 @@ func isRetryableError(err error) bool {
 	return false
 }
 
-func (g *Gatherer) executeKQLOnce(ctx context.Context, kqlStr, database string, timeout time.Duration) ([]resultRow, error) {
+func executeKQLOnce(ctx context.Context, client *azkustodata.Client, kqlStr, database string, timeout time.Duration) ([]resultRow, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	builder := kql.New("")
 	builder.AddUnsafe(kqlStr)
 
-	dataset, err := g.client.IterativeQuery(queryCtx, database, builder)
+	dataset, err := client.IterativeQuery(queryCtx, database, builder)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}
@@ -1316,9 +1323,13 @@ func renderMarkdownTable(rows []resultRow) string {
 	return buf.String()
 }
 
-// sanitizePath replaces characters that are problematic in file paths.
-func sanitizePath(s string) string {
-	s = strings.ReplaceAll(s, "/", "_")
-	s = strings.ReplaceAll(s, "\\", "_")
-	return strings.ToLower(s)
+// ValidatePathComponent checks a single snapshot path component before joining it.
+// Snapshots are shared across platforms, so reject both kinds of separator and
+// names that Windows would interpret differently, including trailing dots or spaces.
+func ValidatePathComponent(field, value string) error {
+	if !filepath.IsLocal(value) || strings.ContainsAny(value, `/\:<>"|?*`) ||
+		strings.HasSuffix(value, ".") || strings.HasSuffix(value, " ") || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid snapshot path component for %s: %q", field, value)
+	}
+	return nil
 }

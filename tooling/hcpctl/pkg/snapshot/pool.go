@@ -16,6 +16,9 @@ package snapshot
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"sync"
 
 	"github.com/go-logr/logr"
@@ -61,13 +64,17 @@ type workItemResult struct {
 type queryPool struct {
 	gatherer *Gatherer
 	input    GatherInput
+	root     *os.Root
 }
 
 // runPool executes all work items with bounded concurrency. It returns after
 // all items that can make progress have completed. Items whose ready()
 // predicate is never satisfied are silently skipped.
-func (p *queryPool) runPool(ctx context.Context, items []workItem) {
-	logger := logr.FromContextOrDiscard(ctx)
+func (p *queryPool) runPool(ctx context.Context, items []workItem) error {
+	logger, err := logr.FromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("logger not found in context: %w", err)
+	}
 	concurrency := p.input.concurrency()
 
 	type itemState int
@@ -123,13 +130,7 @@ func (p *queryPool) runPool(ctx context.Context, items []workItem) {
 					item.mu.Lock()
 					dataCopy := *item.data
 					item.mu.Unlock()
-					var rows []resultRow
-					var err error
-					if item.outputDir != "" {
-						rows, err = p.gatherer.executeQuery(ctx, item.query, &dataCopy, item.outputDir, p.input)
-					} else {
-						rows, err = p.gatherer.executeQueryToDir(ctx, item.query, &dataCopy, "", p.input)
-					}
+					rows, err := p.executeQuery(ctx, item.query, &dataCopy, item.outputDir)
 					results <- workItemResult{index: idx, item: item, rows: rows, err: err}
 				case <-ctx.Done():
 					return
@@ -138,19 +139,12 @@ func (p *queryPool) runPool(ctx context.Context, items []workItem) {
 		}()
 	}
 
-	// Producer loop.
-	inflightCount := 0
-
-	// Bootstrap: enqueue everything that's ready now.
-	inflightCount += enqueueReady()
-
-	// If nothing was ready at all, we're done.
-	if inflightCount == 0 {
+	defer func() {
 		close(queue)
 		consumerWg.Wait()
-		return
-	}
+	}()
 
+	inflightCount := enqueueReady()
 	for inflightCount > 0 {
 		select {
 		case res := <-results:
@@ -160,6 +154,10 @@ func (p *queryPool) runPool(ctx context.Context, items []workItem) {
 			items[res.index].executed = true
 			items[res.index].failed = res.err != nil
 
+			// Kusto queries are best effort, but a rejected output path must fail the gather.
+			if errors.Is(res.err, errQueryOutput) {
+				return res.err
+			}
 			if res.err != nil {
 				logger.Error(res.err, "Query failed, continuing", "query", res.item.query.key())
 			} else if res.item.query.storeResult != nil && len(res.rows) > 0 {
@@ -174,12 +172,8 @@ func (p *queryPool) runPool(ctx context.Context, items []workItem) {
 			inflightCount += enqueueReady()
 
 		case <-ctx.Done():
-			close(queue)
-			consumerWg.Wait()
-			return
+			return ctx.Err()
 		}
 	}
-
-	close(queue)
-	consumerWg.Wait()
+	return nil
 }

@@ -216,7 +216,13 @@ func (o Options) Run(ctx context.Context) error {
 			continue
 		}
 
+		if err := snapshot.ValidatePathComponent("test name", testName); err != nil {
+			return err
+		}
 		for _, rg := range ti.ResourceGroupNames {
+			if err := snapshot.ValidatePathComponent("resource group", rg); err != nil {
+				return err
+			}
 			testOutputDir := filepath.Join(o.OutputDir, snapshot.SanitizeTestName(testName), rg)
 
 			logger.Info("Gathering snapshot",
