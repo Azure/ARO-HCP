@@ -80,6 +80,7 @@ const (
 	csKeyManagementModePlatformManaged  string = "platform_managed"
 	csNodeDrainGracePeriodUnit          string = "minutes"
 	csOutboundType                      string = "load_balancer"
+	csOutboundTypeUserDefinedRouting    string = "user_defined_routing"
 	csUsernameClaimPrefixPolicyNoPrefix string = "NoPrefix"
 	csUsernameClaimPrefixPolicyPrefix   string = "Prefix"
 	CSCIDRBlockAllowAccessModeAllowAll  string = "allow_all"
@@ -136,6 +137,8 @@ func convertOutboundTypeRPToCS(outboundTypeRP metadataapi.OutboundType) (string,
 	switch outboundTypeRP {
 	case metadataapi.OutboundTypeLoadBalancer:
 		return csOutboundType, nil
+	case metadataapi.OutboundTypeUserDefinedRouting:
+		return csOutboundTypeUserDefinedRouting, nil
 	default:
 		return "", conversionError[string](outboundTypeRP)
 	}

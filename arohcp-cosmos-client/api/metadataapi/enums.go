@@ -70,11 +70,33 @@ type OutboundType string
 
 const (
 	OutboundTypeLoadBalancer OutboundType = "LoadBalancer"
+
+	// OutboundTypeUserDefinedRouting routes egress through a customer-managed
+	// next hop (a route table on the cluster subnet) instead of a
+	// service-managed load balancer. It is not declared in any API version's
+	// OutboundType enum yet, so until it ships it may only be requested on
+	// APIVersionV20270201 or later by a subscription registering the
+	// ExperimentalReleaseFeatures AFEC. See validateCustomerPlatformProfile.
+	//
+	// Responses still report the stored value on every API version. The
+	// published enum is extensible ("x-ms-enum": {"modelAsString": true}), so
+	// a value outside the declared set is contract-compliant and clients must
+	// tolerate it -- reporting LoadBalancer for a cluster that is actually
+	// using user-defined routing would not be.
+	OutboundTypeUserDefinedRouting OutboundType = "UserDefinedRouting"
 )
 
 var (
+	// ValidOutboundTypes is the set ARO-HCP allows to use for customer purposes
 	ValidOutboundTypes = sets.New[OutboundType](
 		OutboundTypeLoadBalancer,
+	)
+
+	// ValidOutboundTypesWithExperimentalFlag is the set the service allows to use
+	// when using the Experimental Feature AFEC flag
+	ValidOutboundTypesWithExperimentalFlag = sets.New[OutboundType](
+		OutboundTypeLoadBalancer,
+		OutboundTypeUserDefinedRouting,
 	)
 )
 
