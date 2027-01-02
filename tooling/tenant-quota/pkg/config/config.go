@@ -28,12 +28,16 @@ import (
 )
 
 const (
-	DefaultTimeout       = 30 * time.Second
-	DefaultInterval      = 15 * time.Minute
-	DefaultCacheTTL      = 24 * time.Hour
-	DefaultScope         = "https://graph.microsoft.com/.default"
-	DefaultProwInterval  = 5 * time.Minute
-	DefaultProwRetention = 24 * time.Hour
+	DefaultTimeout               = 30 * time.Second
+	DefaultInterval              = 15 * time.Minute
+	DefaultCacheTTL              = 24 * time.Hour
+	DefaultScope                 = "https://graph.microsoft.com/.default"
+	DefaultProwInterval          = 5 * time.Minute
+	DefaultProwRetention         = 24 * time.Hour
+	DefaultGitHubActionsBaseURL  = "https://api.github.com"
+	DefaultGitHubActionsInterval = 45 * time.Minute
+	// MaxGitHubActionsInterval caps polls so the fixed freshness window in the alert rules (2x the maximum interval) stays valid. Shorter intervals are always valid.
+	MaxGitHubActionsInterval = 45 * time.Minute
 
 	DefaultCIJobOutcomesGCSBucket         = "test-platform-results-public"
 	DefaultCIJobOutcomesInterval          = 15 * time.Minute
@@ -64,12 +68,13 @@ var gcsBucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 var keyVaultSecretNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,127}$`)
 
 type Config struct {
-	ExitOnPanic bool           `yaml:"exitOnPanic"`
-	Interval    string         `yaml:"interval"`
-	Timeout     string         `yaml:"timeout"`
-	CacheTTL    string         `yaml:"cacheTTL,omitempty"`
-	Tenants     []TenantConfig `yaml:"tenants"`
-	Prow        ProwConfig     `yaml:"prow,omitempty"`
+	ExitOnPanic   bool                `yaml:"exitOnPanic"`
+	Interval      string              `yaml:"interval"`
+	Timeout       string              `yaml:"timeout"`
+	CacheTTL      string              `yaml:"cacheTTL,omitempty"`
+	Tenants       []TenantConfig      `yaml:"tenants"`
+	Prow          ProwConfig          `yaml:"prow,omitempty"`
+	GitHubActions GitHubActionsConfig `yaml:"githubActions,omitempty"`
 
 	CIJobOutcomes     CIJobOutcomesConfig     `yaml:"ciJobOutcomes,omitempty"`
 	CIFailurePatterns CIFailurePatternsConfig `yaml:"ciFailurePatterns,omitempty"`
@@ -358,6 +363,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Prow.validate(); err != nil {
+		return err
+	}
+	if err := c.GitHubActions.validate(); err != nil {
 		return err
 	}
 	if err := c.CIJobOutcomes.validate(); err != nil {
@@ -707,6 +715,74 @@ func (c *CIPullRequestsConfig) validate() error {
 		"ciPullRequests.repository.org":                strings.TrimSpace(c.Repository.Org),
 		"ciPullRequests.repository.name":               strings.TrimSpace(c.Repository.Name),
 	})
+}
+
+// GitHubActionsConfig configures polling GitHub Actions workflow runs for
+// workflows whose names match WorkflowNamePrefix.
+type GitHubActionsConfig struct {
+	Enabled                 bool                 `yaml:"enabled"`
+	BaseURL                 string               `yaml:"baseURL,omitempty"`
+	Interval                string               `yaml:"interval,omitempty"`
+	Repository              ProwRepositoryConfig `yaml:"repository"`
+	WorkflowNamePrefix      string               `yaml:"workflowNamePrefix,omitempty"`
+	ExcludeWorkflows        []string             `yaml:"excludeWorkflows,omitempty"`
+	TokenKeyVaultSecretName string               `yaml:"tokenKeyVaultSecretName,omitempty"`
+
+	intervalDuration time.Duration
+}
+
+// GetInterval returns the validated GitHub Actions polling interval.
+func (c *GitHubActionsConfig) GetInterval() time.Duration {
+	return c.intervalDuration
+}
+
+// GetBaseURL returns the GitHub API base URL with any trailing slash removed.
+func (c *GitHubActionsConfig) GetBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+}
+
+// validate normalizes and checks GitHub Actions collector configuration.
+func (c *GitHubActionsConfig) validate() error {
+	if err := parseDuration(c.Interval, DefaultGitHubActionsInterval, &c.intervalDuration, "githubActions.interval"); err != nil {
+		return err
+	}
+	if c.intervalDuration > MaxGitHubActionsInterval {
+		return fmt.Errorf("githubActions.interval must not exceed %s; the GitHub Actions alert rules use a fixed freshness window", MaxGitHubActionsInterval)
+	}
+	if strings.TrimSpace(c.TokenKeyVaultSecretName) != "" {
+		c.TokenKeyVaultSecretName = strings.TrimSpace(c.TokenKeyVaultSecretName)
+		if !keyVaultSecretNamePattern.MatchString(c.TokenKeyVaultSecretName) {
+			return fmt.Errorf("githubActions.tokenKeyVaultSecretName must be a Key Vault secret name (1-127 letters, digits or hyphens)")
+		}
+	}
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.BaseURL) == "" {
+		c.BaseURL = DefaultGitHubActionsBaseURL
+	}
+	if err := validateHTTPURL(c.BaseURL); err != nil {
+		return fmt.Errorf("githubActions.baseURL %w", err)
+	}
+	if strings.TrimSpace(c.Repository.Org) == "" {
+		return fmt.Errorf("githubActions.repository.org is required")
+	}
+	if strings.TrimSpace(c.Repository.Name) == "" {
+		return fmt.Errorf("githubActions.repository.name is required")
+	}
+	if strings.TrimSpace(c.WorkflowNamePrefix) == "" {
+		return fmt.Errorf("githubActions.workflowNamePrefix is required")
+	}
+	excluded := sets.New[string]()
+	for i, name := range c.ExcludeWorkflows {
+		normalized := strings.TrimSpace(name)
+		if normalized == "" {
+			return fmt.Errorf("githubActions.excludeWorkflows[%d] must not be empty", i)
+		}
+		excluded.Insert(normalized)
+	}
+	c.ExcludeWorkflows = sets.List(excluded)
+	return nil
 }
 
 // requireSettings reports the first setting that is empty.

@@ -10,6 +10,15 @@ param sharedActionGroupId string
 @description('Enable or disable alerting')
 param alertingEnabled bool = true
 
+@description('Enable or disable GitHub Actions workflow alerts')
+param githubActionsAlertingEnabled bool = false
+
+@description('Startup grace period before GitHub Actions collector-health alerts may fire')
+param githubActionsStartupGracePeriod string = 'PT1H'
+
+@description('Duration a workflow failure must persist before GitHub Actions paging alerts fire')
+param githubActionsFailureDuration string = 'PT15M'
+
 // Usage/limit ratio excluding Network Watchers
 var azureQuotaUsageRatioFiltered = 'azure_quota_usage{localized_name!~"(?i)^network watchers$"} / azure_quota_limit{localized_name!~"(?i)^network watchers$"}'
 
@@ -41,6 +50,9 @@ var prowTrackedJobStallObservabilityMaxSeconds = 50400 // 14h
 var prowTrackedJobMaxDurationSeconds = 1800 // 30 minutes
 var prowTrackedJobFailureStreak = 2 // consecutive failed completed runs
 
+// GitHub Actions freshness thresholds are inline literals in the rules below.
+// 5400 covers the maximum configured githubActions.interval of 45m (2x).
+// The config rejects longer intervals (MaxGitHubActionsInterval) to keep them compatible.
 // Job names are lowercase: Azure Monitor Prometheus lowercases label values at
 // ingestion. Expressions must be inline literals interpolating only plain vars:
 // the alertdiagnostics corpus parser (test/util/alertdiagnostics) resolves one
@@ -698,6 +710,116 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
           summary: 'Tracked imgctl Prow job failed several runs in a row'
           description: '{{ $labels.job_name }} failed its last {{ $value }} completed runs. Check the first failing build on Prow.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+    ]
+  }
+}
+
+resource githubActionsAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'github-actions-alerts'
+  location: resourceGroup().location
+  properties: {
+    enabled: alertingEnabled && githubActionsAlertingEnabled
+    interval: 'PT1M'
+    scopes: [
+      azureMonitorWorkspaceId
+    ]
+    rules: [
+      {
+        alert: 'GitHubActionsDepsToolsWorkflowFailing'
+        enabled: true
+        expression: 'github_actions_workflow_failing == 1 and github_actions_workflow_unverified == 0 and (time() - github_actions_workflow_last_poll_timestamp_seconds < 5400)'
+        for: githubActionsFailureDuration
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'GitHub Actions Deps & Tools workflow is failing: {{ $labels.workflow_name }}'
+          description: '{{ $labels.workflow_name }} ({{ $labels.workflow_path }}) latest decisive completed run failed. Check https://github.com/Azure/ARO-HCP/actions'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/dev-ci-monitoring.md#github-actions-workflow-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'GitHubActionsWorkflowUnverified'
+        enabled: true
+        expression: 'github_actions_workflow_unverified == 1'
+        for: githubActionsFailureDuration
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'GitHub Actions Deps & Tools workflow cannot be verified: {{ $labels.workflow_name }}'
+          description: 'The collector could not read the decisive run history for {{ $labels.workflow_name }} ({{ $labels.workflow_path }}). Check tenant-quota-collector logs and the GitHub API rate limit.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/dev-ci-monitoring.md#github-actions-workflow-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'GitHubActionsCollectionStale'
+        enabled: true
+        expression: '(time() - github_actions_collection_last_success_timestamp_seconds > 5400) or absent(github_actions_collection_last_success_timestamp_seconds)'
+        for: githubActionsStartupGracePeriod
+        severity: 2
+        labels: {
+          severity: 'critical'
+        }
+        annotations: {
+          summary: 'GitHub Actions workflow metrics collection is stale'
+          description: 'The last successful GitHub Actions workflow collection was {{ $value | humanizeDuration }} ago. Check tenant-quota-collector logs and GitHub API rate limits.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/dev-ci-monitoring.md#exporter-health-checks'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'GitHubActionsNoMatchedWorkflows'
+        enabled: true
+        expression: 'github_actions_collection_success == 1 and github_actions_tracked_workflows == 0'
+        for: githubActionsStartupGracePeriod
+        severity: 2
+        labels: {
+          severity: 'critical'
+        }
+        annotations: {
+          summary: 'GitHub Actions collection succeeds but matches no workflows'
+          description: 'The exporter can reach the GitHub Actions API but matched zero workflows for the configured prefix. Check workflowNamePrefix and repository settings.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/dev-ci-monitoring.md#exporter-health-checks'
         }
         actions: [
           {

@@ -175,6 +175,12 @@ clouds:
         alerting:
           email: "aro-hcp-service-lifecycle-team@redhat.com"
           enabled: true
+        githubActionsAlerting:
+          # Stays disabled until the collector-capable image is pinned: the
+          # pinned image predates the collector and an absent metric must not
+          # page the team. Enable after the dev-ci postsubmit with the new image lands.
+          alertingEnabled: false
+          startupGracePeriod: "PT1H"
         tenantQuota:
           exitOnPanic: false
           image:
@@ -272,6 +278,21 @@ clouds:
             # The ProwCITrackedJob* rules in tooling/tenant-quota/alerting.bicep hardcode these job names.
             trackedJobs: "periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability"
             gcsBucket: "test-platform-results-public"
+          githubActions:
+            enabled: true
+            baseURL: "https://api.github.com"
+            # 45m stays within the 60 req/hr anonymous IP limit alongside ci-pull-requests;
+            # tighten to 5m once a read-only GitHub token is provisioned in opstool-kv-usw3.
+            interval: "45m"
+            repository:
+              org: "Azure"
+              name: "ARO-HCP"
+            workflowNamePrefix: "Deps & Tools: "
+            excludeWorkflows: ""
+            # Optional opstool Key Vault secret holding a read-only GitHub token.
+            # When non-empty, mounted via SecretProviderClass as GITHUB_TOKEN_FILE;
+            # when empty, ETag conditional requests are sent unauthenticated.
+            tokenKeyVaultSecretName: ""
           # Tenants are keyed by name. redHat0 monitors every ci.<env>
           # subscription (infrastructure + E2E) in the ci.<env>.regions regions;
           # its subscription list is derived by the tenant-quota chart.

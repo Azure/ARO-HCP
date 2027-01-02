@@ -157,6 +157,7 @@ func TestTenantQuotaCIJobOutcomes(t *testing.T) {
 				require.Equal(t, value, outcomes[key], "controller setting %s", key)
 			}
 			prow := runtime["prow"].(map[string]any)
+			ghActions := runtime["githubActions"].(map[string]any)
 			if tc.values == "values.yaml.tmpl" {
 				require.Equal(t, expectedTenants(testConfig), runtime["tenants"])
 				require.Equal(t, []any{
@@ -165,14 +166,105 @@ func TestTenantQuotaCIJobOutcomes(t *testing.T) {
 					"periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability",
 				}, prow["trackedJobs"])
 				require.Equal(t, "test-platform-results-public", prow["gcsBucket"])
+				require.Equal(t, true, ghActions["enabled"])
+				require.Equal(t, "Deps & Tools: ", ghActions["workflowNamePrefix"])
+				require.Equal(t, []any{}, ghActions["excludeWorkflows"])
+				require.Contains(t, pod.Spec.Containers[0].Env, corev1.EnvVar{
+					Name: "GITHUB_TOKEN_FILE", Value: "",
+				})
 			} else {
 				require.Equal(t, []any{}, prow["trackedJobs"])
 				require.Equal(t, "", prow["gcsBucket"])
+				require.Equal(t, false, ghActions["enabled"])
 				expected["enabled"] = false
 				require.Equal(t, expected, outcomes)
 			}
 		})
 	}
+
+	t.Run("omitted githubActions block renders defaults cleanly", func(t *testing.T) {
+		var testConfig map[string]any
+		require.NoError(t, yaml.Unmarshal(resolved, &testConfig))
+		delete(testConfig["opstool"].(map[string]any)["tenantQuota"].(map[string]any), "githubActions")
+
+		data, err := yaml.Marshal(testConfig)
+		require.NoError(t, err)
+		require.NoError(t, validateSchema(testConfig))
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configPath, data, 0600))
+		manifest, err := runTest(t.Context(), &internal.Settings{ConfigPath: configPath}, internal.TestCase{
+			Name:         "tenant-quota",
+			Namespace:    "tenant-quota",
+			Values:       filepath.Join(chartDir, "values.yaml.tmpl"),
+			HelmChartDir: chartDir,
+		})
+		require.NoError(t, err)
+
+		var cm corev1.ConfigMap
+		for _, document := range releaseutil.SplitManifests(manifest) {
+			var object map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(document), &object))
+			if object["kind"] == "ConfigMap" {
+				require.NoError(t, yaml.Unmarshal([]byte(document), &cm))
+			}
+		}
+		var runtime map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(cm.Data["config.yaml"]), &runtime))
+		renderedGA := runtime["githubActions"].(map[string]any)
+		require.Equal(t, false, renderedGA["enabled"])
+		require.Equal(t, "Deps & Tools: ", renderedGA["workflowNamePrefix"])
+	})
+
+	t.Run("githubActions token secret and quoted strings render cleanly", func(t *testing.T) {
+		var testConfig map[string]any
+		require.NoError(t, yaml.Unmarshal(resolved, &testConfig))
+		ghActions := testConfig["opstool"].(map[string]any)["tenantQuota"].(map[string]any)["githubActions"].(map[string]any)
+		ghActions["tokenKeyVaultSecretName"] = "github-readonly-token"
+		ghActions["workflowNamePrefix"] = `Deps "Quoted": `
+		ghActions["excludeWorkflows"] = `Deps "A",Deps & Tools: Example`
+
+		data, err := yaml.Marshal(testConfig)
+		require.NoError(t, err)
+		require.NoError(t, validateSchema(testConfig))
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configPath, data, 0600))
+		manifest, err := runTest(t.Context(), &internal.Settings{ConfigPath: configPath}, internal.TestCase{
+			Name:         "tenant-quota",
+			Namespace:    "tenant-quota",
+			Values:       filepath.Join(chartDir, "values.yaml.tmpl"),
+			HelmChartDir: chartDir,
+		})
+		require.NoError(t, err)
+
+		var cm corev1.ConfigMap
+		var deployment appsv1.Deployment
+		var spcObjects string
+		for _, document := range releaseutil.SplitManifests(manifest) {
+			var object map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(document), &object))
+			switch object["kind"] {
+			case "ConfigMap":
+				require.NoError(t, yaml.Unmarshal([]byte(document), &cm))
+			case "Deployment":
+				require.NoError(t, yaml.Unmarshal([]byte(document), &deployment))
+			case "SecretProviderClass":
+				spec := object["spec"].(map[string]any)
+				params := spec["parameters"].(map[string]any)
+				spcObjects = params["objects"].(string)
+			}
+		}
+		require.Contains(t, spcObjects, `objectName: "github-readonly-token"`)
+		require.Contains(t, deployment.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{
+			Name:  "GITHUB_TOKEN_FILE",
+			Value: "/mnt/secrets-store/github-readonly-token",
+		})
+		var runtime map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(cm.Data["config.yaml"]), &runtime))
+		renderedGA := runtime["githubActions"].(map[string]any)
+		require.Equal(t, `Deps "Quoted": `, renderedGA["workflowNamePrefix"])
+		require.Equal(t, []any{`Deps "A"`, "Deps & Tools: Example"}, renderedGA["excludeWorkflows"])
+		require.Equal(t, "github-readonly-token", renderedGA["tokenKeyVaultSecretName"])
+	})
 
 	for _, tc := range []struct {
 		field string

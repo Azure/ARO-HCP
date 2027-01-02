@@ -40,6 +40,8 @@ spec:
           value: "{{ .Values.msiClientId }}"
         - name: AZURE_TOKEN_CREDENTIALS
           value: "WorkloadIdentityCredential"
+        - name: GITHUB_TOKEN_FILE
+          value: '{{ if .Values.githubActions.tokenKeyVaultSecretName }}/mnt/secrets-store/{{ .Values.githubActions.tokenKeyVaultSecretName }}{{ end }}'
         volumeMounts:
         - name: config
           mountPath: /etc/config

@@ -277,6 +277,7 @@
                 "enabled": { "type": "boolean", "description": "Enable or disable alerting" }
               }
             },
+            "githubActionsAlerting": { "$ref": "#/$defs/GitHubActionsAlertingConfig" },
             "tenantQuota": {
               "type": "object",
               "description": "Tenant quota collector configuration",
@@ -284,6 +285,7 @@
                 "exitOnPanic": { "type": "boolean", "default": false, "description": "Exit on a recovered controller panic instead of logging it and continuing" },
                 "image": { "$ref": "#/$defs/Image" },
                 "prow": { "$ref": "#/$defs/ProwMetricsConfig" },
+                "githubActions": { "$ref": "#/$defs/GitHubActionsConfig" },
                 "ciJobOutcomes": { "$ref": "#/$defs/CIJobOutcomesConfig" },
                 "ciFailurePatterns": { "$ref": "#/$defs/CIFailurePatternsConfig" },
                 "ciRunRefs": { "$ref": "#/$defs/CIRunRefsConfig" },
@@ -688,6 +690,58 @@
         }
       },
       "required": ["enabled", "baseURL", "interval", "retention", "repository", "excludeJobs"]
+    },
+    "GitHubActionsAlertingConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GitHub Actions alert rollout controls",
+      "properties": {
+        "alertingEnabled": {
+          "type": "boolean",
+          "description": "Enable the github-actions-alerts rule group"
+        },
+        "startupGracePeriod": {
+          "type": "string",
+          "pattern": "^PT[0-9]+[MH]$",
+          "description": "Startup grace for the GitHub Actions alert group as an ISO-8601 duration, e.g. PT1H"
+        }
+      },
+      "required": ["alertingEnabled", "startupGracePeriod"]
+    },
+    "GitHubActionsConfig": {
+      "type": "object",
+      "description": "Configuration for collecting GitHub Actions workflow health metrics",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "baseURL": { "type": "string", "format": "uri" },
+        "interval": { "type": "string", "description": "GitHub Actions polling interval as a Go duration" },
+        "repository": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "org": { "type": "string" },
+            "name": { "type": "string" }
+          },
+          "required": ["org", "name"]
+        },
+        "workflowNamePrefix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name prefix selecting active GitHub Actions workflows to monitor"
+        },
+        "excludeWorkflows": {
+          "type": "string",
+          "description": "CSV of workflow names or filenames to exclude (empty for none)",
+          "pattern": "^([^,]+(,[^,]+)*)?$"
+        },
+        "tokenKeyVaultSecretName": {
+          "type": "string",
+          "description": "Optional opstool Key Vault secret name holding a read-only GitHub token mounted as GITHUB_TOKEN_FILE",
+          "pattern": "^([A-Za-z0-9-]{1,127})?$"
+        }
+      },
+      "required": ["enabled", "baseURL", "interval", "repository", "workflowNamePrefix", "excludeWorkflows"]
     }
   }
 }

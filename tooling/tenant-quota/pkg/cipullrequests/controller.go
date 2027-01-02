@@ -103,15 +103,43 @@ type pendingSnapshot struct {
 	observedAt time.Time
 }
 
+// Option configures a Controller instance.
+type Option func(*Controller)
+
+// WithTokenProvider sets a function called on each GitHub API request to
+// obtain the current bearer token so rotated credentials take effect live.
+func WithTokenProvider(provider func() string) Option {
+	return func(c *Controller) {
+		if provider != nil {
+			c.tokenProvider = provider
+		}
+	}
+}
+
+type dynamicAuthTransport struct {
+	base          http.RoundTripper
+	tokenProvider func() string
+}
+
+// RoundTrip attaches the latest non-empty bearer token before forwarding the request.
+func (t *dynamicAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if token := strings.TrimSpace(t.tokenProvider()); token != "" {
+		cloned := req.Clone(req.Context())
+		cloned.Header.Set("Authorization", "Bearer "+token)
+		req = cloned
+	}
+	return t.base.RoundTrip(req)
+}
+
 // Controller records snapshots of the configured repository's pull requests.
 type Controller struct {
-	config  *config.Config
-	logger  *slog.Logger
-	client  *http.Client
-	github  *github.Client
-	token   string
-	pending *submissioncache.Cache[int64, pendingSnapshot]
-	now     func() time.Time
+	config        *config.Config
+	logger        *slog.Logger
+	client        *http.Client
+	github        *github.Client
+	tokenProvider func() string
+	pending       *submissioncache.Cache[int64, pendingSnapshot]
+	now           func() time.Time
 
 	// initializeDelay paces initialization retries.
 	initializeDelay time.Duration
@@ -142,12 +170,14 @@ type Controller struct {
 	requests  *prometheus.CounterVec
 }
 
-// NewController reads an optional GitHub token from the token argument; an empty
-// token means unauthenticated requests, which GitHub limits to 60 per hour.
-func NewController(cfg *config.Config, logger *slog.Logger, token string) *Controller {
+// NewController reads an optional GitHub token from token or WithTokenProvider;
+// an empty token means unauthenticated requests, limited to 60 per hour.
+func NewController(cfg *config.Config, logger *slog.Logger, token string, opts ...Option) *Controller {
 	settings := cfg.CIPullRequests
 	c := &Controller{
-		config: cfg, logger: logger.With(utils.LogValues{}.AddControllerName(ControllerName)...), token: token, now: time.Now,
+		config: cfg, logger: logger.With(utils.LogValues{}.AddControllerName(ControllerName)...),
+		tokenProvider:   func() string { return token },
+		now:             time.Now,
 		client:          &http.Client{Timeout: defaultOperationTimeout},
 		initializeDelay: 5 * time.Second,
 
@@ -158,10 +188,15 @@ func NewController(cfg *config.Config, logger *slog.Logger, token string) *Contr
 		cacheHits: prometheus.NewCounter(prometheus.CounterOpts{Name: "ci_pull_requests_submission_cache_hits_total", Help: "Listed pull requests whose changed snapshot was recently submitted and is awaiting visibility."}),
 		requests:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ci_pull_requests_github_requests_total", Help: "GitHub pull request list reads by result."}, []string{"result"}),
 	}
-	c.github = github.NewClient(&http.Client{Timeout: defaultOperationTimeout})
-	if token != "" {
-		c.github = c.github.WithAuthToken(token)
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
 	}
+	c.github = github.NewClient(&http.Client{
+		Timeout:   defaultOperationTimeout,
+		Transport: &dynamicAuthTransport{base: http.DefaultTransport, tokenProvider: c.tokenProvider},
+	})
 	// Read the clock when used, so that replacing c.now (as tests do) is followed.
 	c.pending = submissioncache.New[int64, pendingSnapshot](settings.GetCacheSize(), settings.GetCacheTTL(), func() time.Time { return c.now() })
 	c.listPage = c.listFromGitHub
@@ -205,7 +240,7 @@ func (c *Controller) Start(ctx context.Context) {
 	}
 	c.logger.Info("Reconciliation started", "table", settings.PullRequests.Table,
 		"repository", settings.Repository.Org+"/"+settings.Repository.Name, "interval", settings.GetInterval(),
-		"sweepInterval", settings.GetSweepInterval(), "lookback", settings.GetLookback(), "authenticated", c.token != "")
+		"sweepInterval", settings.GetSweepInterval(), "lookback", settings.GetLookback(), "authenticated", strings.TrimSpace(c.tokenProvider()) != "")
 	var passes sync.WaitGroup
 	for _, pass := range []struct {
 		kind     string
@@ -305,7 +340,7 @@ func (c *Controller) readPage(ctx context.Context, page int) (rows []snapshotRow
 	var primary *github.RateLimitError
 	var secondary *github.AbuseRateLimitError
 	if errors.As(err, &primary) || errors.As(err, &secondary) {
-		c.logger.Warn("GitHub rate limit reached; pausing reads", "authenticated", c.token != "", "error", err)
+		c.logger.Warn("GitHub rate limit reached; pausing reads", "authenticated", strings.TrimSpace(c.tokenProvider()) != "", "error", err)
 		return nil, false, true, nil
 	}
 	return rows, next, false, err

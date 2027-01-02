@@ -21,6 +21,16 @@ data:
       excludeJobs: {{ if .Values.prow.excludeJobs }}{{ splitList "," .Values.prow.excludeJobs | toJson }}{{ else }}[]{{ end }}
       trackedJobs: {{ if .Values.prow.trackedJobs }}{{ splitList "," .Values.prow.trackedJobs | toJson }}{{ else }}[]{{ end }}
       gcsBucket: {{ .Values.prow.gcsBucket | quote }}
+    githubActions:
+      enabled: {{ .Values.githubActions.enabled }}
+      baseURL: {{ .Values.githubActions.baseURL | quote }}
+      interval: {{ .Values.githubActions.interval | quote }}
+      repository:
+        org: {{ .Values.githubActions.repository.org | quote }}
+        name: {{ .Values.githubActions.repository.name | quote }}
+      workflowNamePrefix: {{ .Values.githubActions.workflowNamePrefix | quote }}
+      excludeWorkflows: {{ if .Values.githubActions.excludeWorkflows }}{{ splitList "," .Values.githubActions.excludeWorkflows | toJson }}{{ else }}[]{{ end }}
+      tokenKeyVaultSecretName: {{ .Values.githubActions.tokenKeyVaultSecretName | quote }}
     ciJobOutcomes:
       {{- toYaml .Values.ciJobOutcomes | nindent 6 }}
     ciFailurePatterns:

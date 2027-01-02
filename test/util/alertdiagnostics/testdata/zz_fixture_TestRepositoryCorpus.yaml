@@ -22915,6 +22915,117 @@
         thresholds: []
         unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
 - source: tooling/tenant-quota/alerting.bicep
+  group: github-actions-alerts
+  alert: GitHubActionsCollectionStale
+  occurrence: 1
+  input: (time() - github_actions_collection_last_success_timestamp_seconds > 5400) or absent(github_actions_collection_last_success_timestamp_seconds)
+  uses:
+    - github_actions_collection_last_success_timestamp_seconds
+  plan:
+    expression: (time() - github_actions_collection_last_success_timestamp_seconds > 5400) or absent(github_actions_collection_last_success_timestamp_seconds)
+    conditions:
+      - expression: time() - github_actions_collection_last_success_timestamp_seconds > 5400
+        path: root/or:left
+        queries:
+          - expression: time() - github_actions_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 5400
+        unsupported: ""
+      - expression: absent(github_actions_collection_last_success_timestamp_seconds)
+        path: root/or:right
+        queries: []
+        thresholds: []
+        unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
+- source: tooling/tenant-quota/alerting.bicep
+  group: github-actions-alerts
+  alert: GitHubActionsDepsToolsWorkflowFailing
+  occurrence: 1
+  input: github_actions_workflow_failing == 1 and github_actions_workflow_unverified == 0 and (time() - github_actions_workflow_last_poll_timestamp_seconds < 5400)
+  uses:
+    - github_actions_workflow_failing
+    - github_actions_workflow_last_poll_timestamp_seconds
+    - github_actions_workflow_unverified
+  plan:
+    expression: github_actions_workflow_failing == 1 and github_actions_workflow_unverified == 0 and (time() - github_actions_workflow_last_poll_timestamp_seconds < 5400)
+    conditions:
+      - expression: github_actions_workflow_failing == 1
+        path: root/and:left/and:left
+        queries:
+          - expression: github_actions_workflow_failing
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
+      - expression: github_actions_workflow_unverified == 0
+        path: root/and:left/and:right
+        queries:
+          - expression: github_actions_workflow_unverified
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 0
+        unsupported: ""
+      - expression: time() - github_actions_workflow_last_poll_timestamp_seconds < 5400
+        path: root/and:right
+        queries:
+          - expression: time() - github_actions_workflow_last_poll_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 5400
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: github-actions-alerts
+  alert: GitHubActionsNoMatchedWorkflows
+  occurrence: 1
+  input: github_actions_collection_success == 1 and github_actions_tracked_workflows == 0
+  uses:
+    - github_actions_collection_success
+    - github_actions_tracked_workflows
+  plan:
+    expression: github_actions_collection_success == 1 and github_actions_tracked_workflows == 0
+    conditions:
+      - expression: github_actions_collection_success == 1
+        path: root/and:left
+        queries:
+          - expression: github_actions_collection_success
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
+      - expression: github_actions_tracked_workflows == 0
+        path: root/and:right
+        queries:
+          - expression: github_actions_tracked_workflows
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 0
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: github-actions-alerts
+  alert: GitHubActionsWorkflowUnverified
+  occurrence: 1
+  input: github_actions_workflow_unverified == 1
+  uses:
+    - github_actions_workflow_unverified
+  plan:
+    expression: github_actions_workflow_unverified == 1
+    conditions:
+      - expression: github_actions_workflow_unverified == 1
+        path: root
+        queries:
+          - expression: github_actions_workflow_unverified
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
   group: prow-ci-alerts
   alert: ProwCICollectionStale
   occurrence: 1

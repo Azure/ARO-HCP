@@ -392,3 +392,35 @@ func TestServeShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestNewGitHubTokenProvider(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("falls back to GITHUB_TOKEN env", func(t *testing.T) {
+		t.Setenv("GITHUB_TOKEN_FILE", "")
+		t.Setenv("GITHUB_TOKEN", " env-token ")
+		provider, err := newGitHubTokenProvider(logger)
+		require.NoError(t, err)
+		require.Equal(t, "env-token", provider())
+	})
+
+	t.Run("rejects missing GITHUB_TOKEN_FILE", func(t *testing.T) {
+		t.Setenv("GITHUB_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
+		_, err := newGitHubTokenProvider(logger)
+		require.ErrorContains(t, err, "read GITHUB_TOKEN_FILE:")
+	})
+
+	t.Run("reads and refreshes GITHUB_TOKEN_FILE", func(t *testing.T) {
+		tokenPath := filepath.Join(t.TempDir(), "github-token")
+		require.NoError(t, os.WriteFile(tokenPath, []byte("initial-token\n"), 0600))
+		t.Setenv("GITHUB_TOKEN_FILE", tokenPath)
+		t.Setenv("GITHUB_TOKEN", "ignored-env-token")
+
+		provider, err := newGitHubTokenProvider(logger)
+		require.NoError(t, err)
+		require.Equal(t, "initial-token", provider())
+
+		require.NoError(t, os.WriteFile(tokenPath, []byte("rotated-token\n"), 0600))
+		require.Equal(t, "rotated-token", provider())
+	})
+}

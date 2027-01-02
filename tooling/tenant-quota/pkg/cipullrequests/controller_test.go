@@ -609,3 +609,38 @@ func TestEmptyRepositoryIsNotAnError(t *testing.T) {
 	require.NoError(t, c.sweep(t.Context()))
 	require.Zero(t, k.submissions())
 }
+
+func TestWithTokenProviderRotatesOnSubsequentRequests(t *testing.T) {
+	gh := &fakeGitHub{pulls: []ghPull{open(1, "a", epoch)}}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+
+	cfg := &config.Config{
+		CIJobOutcomes: config.CIJobOutcomesConfig{ClusterURI: "http://127.0.0.1:8080", IngestionURI: "http://127.0.0.1:8081", Database: "test", Outcomes: config.KustoTableConfig{Table: "ciJobOutcomes", IngestionMapping: "m"},
+			TestNames: config.KustoTableConfig{Table: "ciTestNames"}, TestResults: config.KustoTableConfig{Table: "ciTestResults"}},
+		CIFailurePatterns: config.CIFailurePatternsConfig{Results: config.KustoTableConfig{Table: "p", IngestionMapping: "m"}, Control: config.KustoTableConfig{Table: "c", IngestionMapping: "m"}},
+		CIRunRefs:         config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{CacheTTL: "1h", Lookback: "720h",
+			Repository:   config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"},
+			PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}},
+		Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}},
+	}
+	require.NoError(t, cfg.Validate())
+
+	currentToken := "token-v1"
+	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), "", WithTokenProvider(func() string {
+		return currentToken
+	}))
+	baseURL, err := url.Parse(server.URL + "/")
+	require.NoError(t, err)
+	c.github.BaseURL = baseURL
+	c.now = func() time.Time { return epoch }
+	(&fakeKusto{}).attach(c)
+
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, "Bearer token-v1", gh.auth)
+
+	currentToken = "token-v2"
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, "Bearer token-v2", gh.auth)
+}

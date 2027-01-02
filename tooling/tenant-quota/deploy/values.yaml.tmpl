@@ -18,6 +18,33 @@ prow:
   excludeJobs: "{{ .opstool.tenantQuota.prow.excludeJobs }}"
   trackedJobs: "{{ .opstool.tenantQuota.prow.trackedJobs }}"
   gcsBucket: "{{ .opstool.tenantQuota.prow.gcsBucket }}"
+{{- with index .opstool.tenantQuota "githubActions" }}
+{{- $tokenSecret := "" }}
+{{- with index . "tokenKeyVaultSecretName" }}
+{{- $tokenSecret = . }}
+{{- end }}
+githubActions:
+  enabled: {{ .enabled }}
+  baseURL: {{ printf "%q" .baseURL }}
+  interval: {{ printf "%q" .interval }}
+  repository:
+    org: {{ printf "%q" .repository.org }}
+    name: {{ printf "%q" .repository.name }}
+  workflowNamePrefix: {{ printf "%q" .workflowNamePrefix }}
+  excludeWorkflows: {{ printf "%q" .excludeWorkflows }}
+  tokenKeyVaultSecretName: {{ printf "%q" $tokenSecret }}
+{{- else }}
+githubActions:
+  enabled: false
+  baseURL: "https://api.github.com"
+  interval: "45m"
+  repository:
+    org: "Azure"
+    name: "ARO-HCP"
+  workflowNamePrefix: "Deps & Tools: "
+  excludeWorkflows: ""
+  tokenKeyVaultSecretName: ""
+{{- end }}
 ciJobOutcomes:
   enabled: {{ .opstool.tenantQuota.ciJobOutcomes.enabled }}
   clusterURI: "{{ .opstool.tenantQuota.ciJobOutcomes.clusterURI }}"

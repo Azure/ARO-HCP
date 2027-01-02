@@ -22,6 +22,16 @@ prow:
   excludeJobs: ""
   trackedJobs: ""
   gcsBucket: ""
+githubActions:
+  enabled: false
+  baseURL: "https://api.github.com"
+  interval: "45m"
+  repository:
+    org: "Azure"
+    name: "ARO-HCP"
+  workflowNamePrefix: "Deps & Tools: "
+  excludeWorkflows: ""
+  tokenKeyVaultSecretName: ""
 ciJobOutcomes:
   enabled: false
   gcsBucket: "test-platform-results-public"
