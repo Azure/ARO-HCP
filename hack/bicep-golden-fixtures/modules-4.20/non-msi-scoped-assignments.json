@@ -96,6 +96,13 @@
     }
   },
   "parameters": {
+    "assignDataPlaneCustomerScopedRoles": {
+      "defaultValue": false,
+      "metadata": {
+        "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer resources. Only needed when the cluster is created by an RP that still expects them."
+      },
+      "type": "bool"
+    },
     "identities": {
       "$ref": "#/definitions/ManagedIdentities",
       "metadata": {
@@ -233,7 +240,7 @@
     },
     "dpFileCsiDriverFileStorageOperatorRoleNsgAssignment": {
       "apiVersion": "2022-04-01",
-      "condition": "[equals(parameters('rbacScope'), 'resource')]",
+      "condition": "[and(parameters('assignDataPlaneCustomerScopedRoles'), equals(parameters('rbacScope'), 'resource'))]",
       "dependsOn": [
         "dpFileCsiDriverMi"
       ],
@@ -248,7 +255,7 @@
     },
     "dpFileCsiDriverFileStorageOperatorRoleResourceGroupAssignment": {
       "apiVersion": "2022-04-01",
-      "condition": "[equals(parameters('rbacScope'), 'resourceGroup')]",
+      "condition": "[and(parameters('assignDataPlaneCustomerScopedRoles'), equals(parameters('rbacScope'), 'resourceGroup'))]",
       "dependsOn": [
         "dpFileCsiDriverMi"
       ],
@@ -262,7 +269,7 @@
     },
     "dpFileCsiDriverFileStorageOperatorRoleSubnetAssignment": {
       "apiVersion": "2022-04-01",
-      "condition": "[equals(parameters('rbacScope'), 'resource')]",
+      "condition": "[and(parameters('assignDataPlaneCustomerScopedRoles'), equals(parameters('rbacScope'), 'resource'))]",
       "dependsOn": [
         "dpFileCsiDriverMi"
       ],
@@ -291,7 +298,7 @@
     },
     "dpImageRegistryOperatorRoleResourceGroupAssignment": {
       "apiVersion": "2022-04-01",
-      "condition": "[equals(parameters('rbacScope'), 'resourceGroup')]",
+      "condition": "[and(parameters('assignDataPlaneCustomerScopedRoles'), equals(parameters('rbacScope'), 'resourceGroup'))]",
       "dependsOn": [
         "dpImageRegistryMi"
       ],
@@ -305,7 +312,7 @@
     },
     "dpImageRegistryOperatorRoleVnetAssignment": {
       "apiVersion": "2022-04-01",
-      "condition": "[equals(parameters('rbacScope'), 'resource')]",
+      "condition": "[and(parameters('assignDataPlaneCustomerScopedRoles'), equals(parameters('rbacScope'), 'resource'))]",
       "dependsOn": [
         "dpImageRegistryMi"
       ],

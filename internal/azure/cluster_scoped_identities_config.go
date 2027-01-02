@@ -631,8 +631,8 @@ func newClusterScopedOperatorsIdentitySpecs() map[ClusterOperatorIdentifier]*clu
 					RoleDefinitionsConfigSets: []*clusterScopedIdentityRoleDefinitionConfigSetsSpec{
 						{
 							Dev: &ClusterScopedIdentityRoleDefinition{
-								DescriptiveName: "Azure Red Hat OpenShift Disk Storage Operator",
-								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/5b7237c5-45e1-49d6-bc18-a1f62f400748")),
+								DescriptiveName: "Azure Red Hat OpenShift Data Plane Disk Storage Operator - Dev",
+								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/c8696e71-34e4-573d-abeb-505365e39e39")),
 							},
 							Public: &ClusterScopedIdentityRoleDefinition{
 								DescriptiveName: "Azure Red Hat OpenShift Disk Storage Operator",
@@ -679,8 +679,8 @@ func newClusterScopedOperatorsIdentitySpecs() map[ClusterOperatorIdentifier]*clu
 					RoleDefinitionsConfigSets: []*clusterScopedIdentityRoleDefinitionConfigSetsSpec{
 						{
 							Dev: &ClusterScopedIdentityRoleDefinition{
-								DescriptiveName: "Azure Red Hat OpenShift File Storage Operator",
-								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/0d7aedc0-15fd-4a67-a412-efad370c947e")),
+								DescriptiveName: "Azure Red Hat OpenShift Data Plane File Storage Operator - Dev",
+								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/f2c86c67-83bc-5407-bcf4-da3e0d65de15")),
 							},
 							Public: &ClusterScopedIdentityRoleDefinition{
 								DescriptiveName: "Azure Red Hat OpenShift File Storage Operator",
@@ -731,8 +731,8 @@ func newClusterScopedOperatorsIdentitySpecs() map[ClusterOperatorIdentifier]*clu
 					RoleDefinitionsConfigSets: []*clusterScopedIdentityRoleDefinitionConfigSetsSpec{
 						{
 							Dev: &ClusterScopedIdentityRoleDefinition{
-								DescriptiveName: "Azure Red Hat OpenShift Image Registry Operator",
-								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/8b32b316-c2f5-4ddf-b05b-83dacd2d08b5")),
+								DescriptiveName: "Azure Red Hat OpenShift Data Plane Image Registry Operator - Dev",
+								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/b9e0104e-1535-5fe6-ace7-29525e12a0fb")),
 							},
 							Public: &ClusterScopedIdentityRoleDefinition{
 								DescriptiveName: "Azure Red Hat OpenShift Image Registry Operator",

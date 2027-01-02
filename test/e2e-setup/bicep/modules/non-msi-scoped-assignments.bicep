@@ -41,6 +41,9 @@ param keyVaultName string
 ])
 param rbacScope string = 'resourceGroup'
 
+@description('If true, assign the data-plane file CSI and image registry identities their roles on the customer resources. Only needed when the cluster is created by an RP that still expects them.')
+param assignDataPlaneCustomerScopedRoles bool = false
+
 @description('If true, deploy the dp-autonode role assignments module and include the identity in dataPlaneOperators')
 param enableAutoNode bool = false
 
@@ -373,7 +376,7 @@ resource dpFileCsiDriverMi 'Microsoft.ManagedIdentity/userAssignedIdentities@202
   scope: resourceGroup(resourceGroupName)
 }
 
-resource dpFileCsiDriverFileStorageOperatorRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resourceGroup') {
+resource dpFileCsiDriverFileStorageOperatorRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignDataPlaneCustomerScopedRoles && rbacScope == 'resourceGroup') {
   name: guid(resourceGroup().id, dpFileCsiDriverMi.id, fileStorageOperatorRoleId)
   scope: resourceGroup()
   properties: {
@@ -383,7 +386,7 @@ resource dpFileCsiDriverFileStorageOperatorRoleResourceGroupAssignment 'Microsof
   }
 }
 
-resource dpFileCsiDriverFileStorageOperatorRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
+resource dpFileCsiDriverFileStorageOperatorRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignDataPlaneCustomerScopedRoles && rbacScope == 'resource') {
   name: guid(resourceGroup().id, dpFileCsiDriverMi.id, fileStorageOperatorRoleId, vnet.id)
   scope: vnet
   properties: {
@@ -395,7 +398,7 @@ resource dpFileCsiDriverFileStorageOperatorRoleVnetAssignment 'Microsoft.Authori
 
 // No subnet-scoped assignment: the VNet-scoped grant above already covers the subnet via RBAC scope inheritance.
 
-resource dpFileCsiDriverFileStorageOperatorRoleNsgAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
+resource dpFileCsiDriverFileStorageOperatorRoleNsgAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignDataPlaneCustomerScopedRoles && rbacScope == 'resource') {
   name: guid(resourceGroup().id, dpFileCsiDriverMi.id, fileStorageOperatorRoleId, nsg.id)
   scope: nsg
   properties: {
@@ -410,7 +413,7 @@ resource dpImageRegistryMi 'Microsoft.ManagedIdentity/userAssignedIdentities@202
   scope: resourceGroup(resourceGroupName)
 }
 
-resource dpImageRegistryOperatorRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resourceGroup') {
+resource dpImageRegistryOperatorRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignDataPlaneCustomerScopedRoles && rbacScope == 'resourceGroup') {
   name: guid(resourceGroup().id, dpImageRegistryMi.id, imageRegistryOperatorRoleId)
   scope: resourceGroup()
   properties: {
@@ -420,7 +423,7 @@ resource dpImageRegistryOperatorRoleResourceGroupAssignment 'Microsoft.Authoriza
   }
 }
 
-resource dpImageRegistryOperatorRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
+resource dpImageRegistryOperatorRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignDataPlaneCustomerScopedRoles && rbacScope == 'resource') {
   name: guid(resourceGroup().id, dpImageRegistryMi.id, imageRegistryOperatorRoleId, vnet.id)
   scope: vnet
   properties: {
