@@ -223,3 +223,67 @@ func TestOperationExternalAuthDelete_SynchronizeOperation(t *testing.T) {
 		})
 	}
 }
+
+// TestARO28935OperationExternalAuthDelete_CompletesAfterCosmosGone covers the
+// customer-visible end of the delete path: while Cluster Service stays Ready
+// the operation waits, and once ExternalAuthDeletionController has removed the
+// Cosmos document (after the ID clearer observed CS 404), the operation Succeeds.
+// Stuck Ready redispatches via clearing ClusterServiceDeletionTimestamp until
+// DeleteOperationCompletionDeadline; that deadline fails the operation.
+func TestARO28935OperationExternalAuthDelete_CompletesAfterCosmosGone(t *testing.T) {
+	fixture := operationtesting.NewExternalAuthTestFixture()
+	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	now := time.Now()
+	ea := fixture.NewExternalAuth()
+	ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: now}
+	ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: now}
+	ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
+
+	operation := fixture.NewOperation(cosmosstorageutils.OperationRequestDelete)
+	db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{
+		fixture.NewCluster(),
+		ea,
+		operation,
+	})
+	require.NoError(t, err)
+
+	mockCSClient := ocm.NewMockClusterServiceClientSpec(ctrl)
+	csReady, err := arohcpv1alpha1.NewExternalAuth().
+		ID(operationtesting.TestExternalAuthIDStr).
+		Status(arohcpv1alpha1.NewExternalAuthStatus().
+			State(arohcpv1alpha1.NewExternalAuthState().
+				Value(string(operationbase.ExternalAuthStateReady)))).
+		Build()
+	require.NoError(t, err)
+	mockCSClient.EXPECT().
+		GetExternalAuth(gomock.Any(), fixture.ExternalAuthInternalID).
+		Return(csReady, nil)
+
+	controller := &operationExternalAuthDelete{
+		clock:                utilsclock.RealClock{},
+		resourcesDBClient:    db,
+		clusterServiceClient: mockCSClient,
+		notificationClient:   nil,
+	}
+
+	// Phase 1: stuck Ready (ARO-28935) — operation must stay pending.
+	require.NoError(t, controller.SynchronizeOperation(ctx, fixture.OperationKey()))
+	op, err := db.Operations(operationtesting.TestSubscriptionID).Get(ctx, operationtesting.TestOperationName)
+	require.NoError(t, err)
+	assert.Equal(t, coreapi.ProvisioningStateAccepted, op.Status,
+		"operation must wait while ClusterServiceID is set and CS is still Ready")
+
+	// Phase 2: clearer + deletion controller removed the Cosmos document.
+	err = db.HCPClusters(operationtesting.TestSubscriptionID, operationtesting.TestResourceGroupName).
+		ExternalAuth(operationtesting.TestClusterName).Delete(ctx, operationtesting.TestExternalAuthName)
+	require.NoError(t, err)
+
+	require.NoError(t, controller.SynchronizeOperation(ctx, fixture.OperationKey()))
+	op, err = db.Operations(operationtesting.TestSubscriptionID).Get(ctx, operationtesting.TestOperationName)
+	require.NoError(t, err)
+	assert.Equal(t, coreapi.ProvisioningStateSucceeded, op.Status,
+		"ARM delete operation must Succeed once the Cosmos ExternalAuth document is gone")
+}
