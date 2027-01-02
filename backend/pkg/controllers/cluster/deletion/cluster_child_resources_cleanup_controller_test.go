@@ -742,6 +742,43 @@ func TestDeploymentStackDesireExplicitCleanup(t *testing.T) {
 	}
 }
 
+func TestNodePoolEgressPublicIPsCleanupWithoutServiceProviderCluster(t *testing.T) {
+	ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+	cluster := newTestCluster(t, func(cluster *coreapi.Cluster) {
+		cluster.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		cluster.ServiceProviderProperties.ClusterServiceDeletionTimestamp = cluster.ServiceProviderProperties.DeletionTimestamp
+		cluster.ServiceProviderProperties.ClusterServiceID = nil
+	})
+	db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster})
+	require.NoError(t, err)
+	_, err = db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.True(t, cosmosstorageutils.IsNotFoundError(err))
+	desire := &azureresourcesapi.DeploymentStackDesire{CosmosMetadata: coreapi.CosmosMetadata{
+		ResourceID:   metadataapi.Must(azcorearm.ParseResourceID(cluster.ID.String() + "/" + azureresourcesapi.DeploymentStackDesireResourceTypeName + "/" + azureresourcesapi.NodePoolEgressPublicIPsDeploymentStackDesireName)),
+		PartitionKey: strings.ToLower(testSubscriptionID),
+	}}
+	azureResourcesDB, err := azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClientWithResources(ctx, []any{desire})
+	require.NoError(t, err)
+	desires, err := azureResourcesDB.DeploymentStackDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
+	require.NoError(t, err)
+	_, err = desires.Get(ctx, azureresourcesapi.NodePoolEgressPublicIPsDeploymentStackDesireName)
+	require.NoError(t, err)
+	controller := &clusterChildResourcesCleanupController{
+		clusterLister:          &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+		resourcesDBClient:      db,
+		azureResourcesDBClient: azureResourcesDB,
+	}
+	key := controllerutils.HCPClusterKey{
+		SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName,
+	}
+	require.NoError(t, controller.SyncOnce(ctx, key))
+	_, err = desires.Get(ctx, azureresourcesapi.NodePoolEgressPublicIPsDeploymentStackDesireName)
+	require.True(t, cosmosstorageutils.IsNotFoundError(err), "ordinary child cleanup must remove the IP desire even without SPC")
+	require.NoError(t, controller.SyncOnce(ctx, key), "cleanup is idempotent")
+	_, err = db.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
+	require.NoError(t, err, "this is child cleanup, not orphan cleanup or parent deletion")
+}
+
 func TestIsUnderSkippedSubtree(t *testing.T) {
 	skipSubtreeTypes := []azcorearm.ResourceType{
 		coreapi.NodePoolResourceType,

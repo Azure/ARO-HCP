@@ -17,6 +17,7 @@ package creation
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -42,6 +43,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/nodepoolegresspubliciphelpers"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/azureresourceslisters"
@@ -525,7 +527,20 @@ func TestClusterClusterServiceCreate_SyncOnce(t *testing.T) {
 			if tt.existingServiceProviderCluster != nil {
 				listerSPCs = []*coreapi.ServiceProviderCluster{tt.existingServiceProviderCluster}
 			}
+			stackLister := &fakeDeploymentStackDesireLister{err: cosmosstorageutils.NewNotFoundError()}
+			if tt.dbCluster != nil && tt.existingServiceProviderCluster != nil && len(controllerutils.ClusterServiceIDForCluster(tt.dbCluster)) > 0 {
+				tt.existingServiceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + tt.dbCluster.CustomerProperties.Platform.ManagedResourceGroup))
+				reserveTestNodePoolEgressPublicIPs(tt.existingServiceProviderCluster, tt.dbCluster)
+				spec, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPsDesiredSpec(tt.dbCluster, tt.existingServiceProviderCluster, subscription)
+				require.NoError(t, err)
+				require.NotNil(t, spec)
+				hash, err := azureresourcesapihelpers.DeploymentStackDesireSpecHash(*spec)
+				require.NoError(t, err)
+				stackLister = &fakeDeploymentStackDesireLister{desire: &azureresourcesapi.DeploymentStackDesire{Spec: *spec, Status: azureresourcesapi.DeploymentStackDesireStatus{ObservedSpecHash: hash, Conditions: []metav1.Condition{{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, Status: metav1.ConditionTrue}}}}}
+				stackLister.desire.Status.Stack = testManagedNodePoolEgressPublicIPs(tt.existingServiceProviderCluster)
+			}
 			syncer := &clusterClusterServiceCreateSyncer{
+				deploymentStackDesireLister:  stackLister,
 				resourcesDBClient:            mockDB,
 				clusterLister:                &corelistertesting.SliceClusterLister{Clusters: listerClusters},
 				serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{ServiceProviderClusters: listerSPCs},
@@ -551,6 +566,370 @@ func TestClusterClusterServiceCreate_SyncOnce(t *testing.T) {
 
 			if tt.verifyDB != nil {
 				tt.verifyDB(t, ctx, mockDB)
+			}
+		})
+	}
+}
+
+func reserveTestNodePoolEgressPublicIPs(serviceProviderCluster *coreapi.ServiceProviderCluster, cluster *coreapi.Cluster) {
+	for index := 0; index < 9; index++ {
+		serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = append(serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs, metadataapi.Must(azcorearm.ParseResourceID(fmt.Sprintf("%s/providers/Microsoft.Network/publicIPAddresses/%s-%d", serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource.String(), controllerutils.ClusterServiceIDForCluster(cluster), index))))
+	}
+}
+
+func testManagedNodePoolEgressPublicIPs(serviceProviderCluster *coreapi.ServiceProviderCluster) *armdeploymentstacks.DeploymentStack {
+	stack := &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{ProvisioningState: ptr.To(armdeploymentstacks.DeploymentStackProvisioningStateSucceeded)}}
+	for _, resourceID := range serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs {
+		stack.Properties.Resources = append(stack.Properties.Resources, &armdeploymentstacks.ManagedResourceReference{ID: ptr.To(resourceID.String()), Status: ptr.To(armdeploymentstacks.ResourceStatusModeManaged)})
+	}
+	return stack
+}
+
+func TestCreatePreconditionNodePoolEgressPublicIPsAlwaysFPA(t *testing.T) {
+	cluster := newTestCluster(func(cluster *coreapi.Cluster) {
+		cluster.ServiceProviderProperties.PendingClusterServiceID = ptr.To(metadataapi.Must(metadataapi.NewInternalID(testClusterServiceIDStr)))
+		cluster.CustomerProperties.Platform.ManagedResourceGroup = testManagedResourceGroup
+		cluster.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeLoadBalancer
+	})
+	serviceProviderCluster := newTestSPC(func(serviceProviderCluster *coreapi.ServiceProviderCluster) {
+		serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + testManagedResourceGroup))
+	})
+	reserveTestNodePoolEgressPublicIPs(serviceProviderCluster, cluster)
+	subscription := newTestSubscription()
+	expected, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPsDesiredSpec(cluster, serviceProviderCluster, subscription)
+	require.NoError(t, err)
+	require.NotNil(t, expected)
+	require.Equal(t, azureresourcesapi.DeploymentStackDesireAuthenticationTypeFPA, expected.Authentication.Type)
+	require.Equal(t, *subscription.Properties.TenantId, expected.Authentication.FirstPartyApplication.TenantID)
+	hash, err := azureresourcesapihelpers.DeploymentStackDesireSpecHash(*expected)
+	require.NoError(t, err)
+	for _, mockFPA := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mockFPA=%t", mockFPA), func(t *testing.T) {
+			for _, state := range []string{"FPA", "permissions manager", "stale permissions manager", "missing managed IP", "foreign reserved IP scope"} {
+				t.Run(state, func(t *testing.T) {
+					spcCopy := serviceProviderCluster.DeepCopy()
+					if state == "foreign reserved IP scope" {
+						spcCopy.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/other"))
+					}
+					desire := &azureresourcesapi.DeploymentStackDesire{Spec: *expected.DeepCopy(), Status: azureresourcesapi.DeploymentStackDesireStatus{
+						ObservedSpecHash: hash, Stack: testManagedNodePoolEgressPublicIPs(serviceProviderCluster),
+						Conditions: []metav1.Condition{{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, Status: metav1.ConditionTrue}},
+					}}
+					if strings.Contains(state, "permissions manager") {
+						desire.Spec.Authentication = azureresourcesapi.DeploymentStackDesireAuthentication{Type: azureresourcesapi.DeploymentStackDesireAuthenticationTypeInsecureARMPermissionsManager}
+						desire.Status.ObservedSpecHash, err = azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec)
+						require.NoError(t, err)
+						if state == "stale permissions manager" {
+							desire.Spec = *expected.DeepCopy()
+						}
+					}
+					if state == "missing managed IP" {
+						desire.Status.Stack.Properties.Resources = desire.Status.Stack.Properties.Resources[:8]
+					}
+					syncer := &clusterClusterServiceCreateSyncer{
+						denyAssignmentsEnabled: !mockFPA, mockFirstPartyApplicationRoleAssignmentsEnabled: mockFPA,
+						deploymentStackDesireLister: &fakeDeploymentStackDesireLister{desire: desire},
+					}
+					ready, err := syncer.createPreconditionNodePoolEgressPublicIPs(t.Context(), cluster, spcCopy, subscription)
+					require.NoError(t, err)
+					require.Equal(t, state == "FPA", ready)
+				})
+			}
+		})
+	}
+}
+
+func TestCreatePreconditionNodePoolEgressPublicIPsOldCounts(t *testing.T) {
+	for _, oldCount := range []int{8, 10} {
+		t.Run(fmt.Sprintf("oldCount=%d", oldCount), func(t *testing.T) {
+			cluster := newTestCluster(func(cluster *coreapi.Cluster) {
+				cluster.ServiceProviderProperties.ClusterServiceID = ptr.To(metadataapi.Must(metadataapi.NewInternalID(testClusterServiceIDStr)))
+				cluster.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeLoadBalancer
+			})
+			serviceProviderCluster := newTestSPC(func(serviceProviderCluster *coreapi.ServiceProviderCluster) {
+				serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + testManagedResourceGroup))
+			})
+			reserveTestNodePoolEgressPublicIPs(serviceProviderCluster, cluster)
+			subscription := newTestSubscription()
+			spec, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPsDesiredSpec(cluster, serviceProviderCluster, subscription)
+			require.NoError(t, err)
+			require.NotNil(t, spec)
+			desire := &azureresourcesapi.DeploymentStackDesire{Spec: *spec.DeepCopy(), Status: azureresourcesapi.DeploymentStackDesireStatus{
+				Stack:      testManagedNodePoolEgressPublicIPs(serviceProviderCluster),
+				Conditions: []metav1.Condition{{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, Status: metav1.ConditionTrue}},
+			}}
+			resources := make([]map[string]any, 0, oldCount)
+			oldIDs := make([]*azcorearm.ResourceID, 0, oldCount)
+			desire.Status.Stack.Properties.Resources = nil
+			for index := 0; index < oldCount; index++ {
+				resource := maps.Clone(spec.Stack.Properties.Template.(map[string]any)["resources"].([]map[string]any)[0])
+				resource["name"] = fmt.Sprintf("retired-%d", index)
+				resources = append(resources, resource)
+				resourceID := metadataapi.Must(azcorearm.ParseResourceID(fmt.Sprintf("%s/providers/Microsoft.Network/publicIPAddresses/retired-%d", serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource, index)))
+				oldIDs = append(oldIDs, resourceID)
+				desire.Status.Stack.Properties.Resources = append(desire.Status.Stack.Properties.Resources, &armdeploymentstacks.ManagedResourceReference{ID: ptr.To(resourceID.String()), Status: ptr.To(armdeploymentstacks.ResourceStatusModeManaged)})
+			}
+			desire.Spec.Stack.Properties.Template = maps.Clone(spec.Stack.Properties.Template.(map[string]any))
+			desire.Spec.Stack.Properties.Template.(map[string]any)["resources"] = resources
+			desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+			syncer := &clusterClusterServiceCreateSyncer{deploymentStackDesireLister: &fakeDeploymentStackDesireLister{desire: desire}}
+			assertReady := func(expected bool) {
+				t.Helper()
+				ready, err := syncer.createPreconditionNodePoolEgressPublicIPs(t.Context(), cluster, serviceProviderCluster, subscription)
+				require.NoError(t, err)
+				require.Equal(t, expected, ready)
+			}
+			assertReady(false)
+			desire.Spec = *spec.DeepCopy()
+			assertReady(false)
+			desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+			assertReady(false)
+			canonicalIDs := serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs
+			desire.Status.Stack = testManagedNodePoolEgressPublicIPs(serviceProviderCluster)
+			serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = oldIDs
+			ready, err := syncer.createPreconditionNodePoolEgressPublicIPs(t.Context(), cluster, serviceProviderCluster, subscription)
+			require.NoError(t, err)
+			require.False(t, ready)
+			serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = canonicalIDs
+			desire.Status.Stack = testManagedNodePoolEgressPublicIPs(serviceProviderCluster)
+			assertReady(true)
+		})
+	}
+}
+
+func TestClusterClusterServiceCreate_NodePoolEgressGate(t *testing.T) {
+	for _, state := range []string{"nil target", "invalid target", "target case", "target case stale hash", "nil reservation", "invalid reservation", "observation/SPC first/8", "observation/SPC first/10", "observation/stack first/8", "observation/stack first/10", "success", "extra records", "old reservations", "old managed IDs", "Detach", "case variant reservation", "case insensitive", "missing stack", "missing properties", "missing resources", "subset", "wrong ID", "duplicate ID", "nil resource", "nil ID", "nil status", "delete failed", "remove deny failed", "unknown status", "deleted only", "missing observed hash", "stored hash mismatch", "missing reservations", "missing", "pending", "stale", "changed intent", "old stack target", "failed", "failed resources", "failed resources without error", "degraded", "incomplete stack", "UDR", "unconfirmed MRG", "adoption", "recorded ID", "deleting", "live deleting"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			pendingID := metadataapi.Must(metadataapi.NewInternalID(testClusterServiceIDStr))
+			cluster := newTestCluster(func(cluster *coreapi.Cluster) {
+				cluster.ServiceProviderProperties.PendingClusterServiceID = &pendingID
+				cluster.ServiceProviderProperties.DNS = coreapi.ServiceProviderDNSProfile{BaseDomain: "abcde.example.com"}
+				cluster.CustomerProperties.Platform.ManagedResourceGroup = testManagedResourceGroup
+				cluster.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeLoadBalancer
+			})
+			serviceProviderCluster := newTestSPC(func(serviceProviderCluster *coreapi.ServiceProviderCluster) {
+				serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion = ptr.To(semver.MustParse("4.20.0"))
+				serviceProviderCluster.Spec.ManagementClusterResourceID = testManagementClusterResourceID()
+				serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + testManagedResourceGroup))
+				setDataPlaneOIDCFederationCreated(serviceProviderCluster)
+			})
+			subscription := newTestSubscription()
+			reserveTestNodePoolEgressPublicIPs(serviceProviderCluster, cluster)
+			spec, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPsDesiredSpec(cluster, serviceProviderCluster, subscription)
+			require.NoError(t, err)
+			require.NotNil(t, spec, "reserved ID and confirmed MRG must suffice before CS POST")
+			hash, err := azureresourcesapihelpers.DeploymentStackDesireSpecHash(*spec)
+			require.NoError(t, err)
+			desire := &azureresourcesapi.DeploymentStackDesire{Spec: *spec, Status: azureresourcesapi.DeploymentStackDesireStatus{
+				ObservedSpecHash: hash,
+				Stack:            testManagedNodePoolEgressPublicIPs(serviceProviderCluster),
+				Conditions:       []metav1.Condition{{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, Status: metav1.ConditionTrue, Reason: "Succeeded"}},
+			}}
+			lister := &fakeDeploymentStackDesireLister{desire: desire}
+			success := desire.DeepCopy()
+			observation := strings.HasPrefix(state, "observation/")
+			if observation {
+				oldCount := 8
+				if strings.HasSuffix(state, "/10") {
+					oldCount = 10
+				}
+				oldIDs := make([]*azcorearm.ResourceID, 0, oldCount)
+				resources := make([]map[string]any, 0, oldCount)
+				for index := 0; index < oldCount; index++ {
+					resourceID := metadataapi.Must(azcorearm.ParseResourceID(fmt.Sprintf("%s/providers/Microsoft.Network/publicIPAddresses/retired-%d", serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource, index)))
+					oldIDs = append(oldIDs, resourceID)
+					resource := maps.Clone(spec.Stack.Properties.Template.(map[string]any)["resources"].([]map[string]any)[0])
+					resource["name"] = resourceID.Name
+					resources = append(resources, resource)
+				}
+				if strings.Contains(state, "SPC first") {
+					desire.Spec.Stack.Properties.Template = maps.Clone(spec.Stack.Properties.Template.(map[string]any))
+					desire.Spec.Stack.Properties.Template.(map[string]any)["resources"] = resources
+					desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+					desire.Status.Stack.Properties.Resources = nil
+					for _, resourceID := range oldIDs {
+						desire.Status.Stack.Properties.Resources = append(desire.Status.Stack.Properties.Resources, &armdeploymentstacks.ManagedResourceReference{ID: ptr.To(resourceID.String()), Status: ptr.To(armdeploymentstacks.ResourceStatusModeManaged)})
+					}
+				} else {
+					serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = oldIDs
+				}
+			}
+			canPost := state == "success" || state == "case insensitive" || state == "case variant reservation"
+			cachedCluster := cluster
+			switch state {
+			case "nil target":
+				desire.Spec.TargetResourceID = nil
+			case "invalid target":
+				desire.Spec.TargetResourceID = &azcorearm.ResourceID{}
+			case "target case", "target case stale hash":
+				desire.Spec.TargetResourceID = metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(spec.TargetResourceID.String())))
+				if state == "target case" {
+					desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+				}
+			case "case variant reservation":
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0] = metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0].String())))
+			case "nil reservation":
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0] = nil
+			case "old reservations":
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0] = metadataapi.Must(azcorearm.ParseResourceID(serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0].String() + "-old"))
+			case "old managed IDs":
+				desire.Status.Stack.Properties.Resources[0].ID = ptr.To(*desire.Status.Stack.Properties.Resources[0].ID + "-old")
+			case "Detach":
+				desire.Spec.Stack.Properties.ActionOnUnmanage.Resources = ptr.To(armdeploymentstacks.UnmanageActionResourceModeDetach)
+				desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+			case "extra records":
+				desire.Status.Stack.Properties.Resources = append(desire.Status.Stack.Properties.Resources, nil, &armdeploymentstacks.ManagedResourceReference{ID: ptr.To("/unrelated"), Status: ptr.To(armdeploymentstacks.ResourceStatusModeManaged)})
+			case "case insensitive":
+				for _, resource := range desire.Status.Stack.Properties.Resources {
+					resource.ID = ptr.To(strings.ToUpper(*resource.ID))
+				}
+			case "missing stack":
+				desire.Status.Stack = nil
+			case "missing properties":
+				desire.Status.Stack.Properties = nil
+			case "missing resources":
+				desire.Status.Stack.Properties.Resources = nil
+			case "subset":
+				desire.Status.Stack.Properties.Resources = desire.Status.Stack.Properties.Resources[:8]
+			case "wrong ID":
+				desire.Status.Stack.Properties.Resources[0].ID = ptr.To("/unrelated")
+			case "duplicate ID":
+				desire.Status.Stack.Properties.Resources[0] = desire.Status.Stack.Properties.Resources[1]
+			case "nil resource":
+				desire.Status.Stack.Properties.Resources[0] = nil
+			case "nil ID":
+				desire.Status.Stack.Properties.Resources[0].ID = nil
+			case "nil status":
+				desire.Status.Stack.Properties.Resources[0].Status = nil
+			case "delete failed":
+				desire.Status.Stack.Properties.Resources[0].Status = ptr.To(armdeploymentstacks.ResourceStatusModeDeleteFailed)
+			case "remove deny failed":
+				desire.Status.Stack.Properties.Resources[0].Status = ptr.To(armdeploymentstacks.ResourceStatusModeRemoveDenyFailed)
+			case "unknown status":
+				desire.Status.Stack.Properties.Resources[0].Status = ptr.To(armdeploymentstacks.ResourceStatusMode("unknown"))
+			case "deleted only":
+				for _, resource := range desire.Status.Stack.Properties.Resources {
+					desire.Status.Stack.Properties.DeletedResources = append(desire.Status.Stack.Properties.DeletedResources, &armdeploymentstacks.ResourceReference{ID: resource.ID})
+				}
+				desire.Status.Stack.Properties.Resources = nil
+			case "missing observed hash":
+				desire.Status.ObservedSpecHash = ""
+			case "stored hash mismatch":
+				desire.Spec.Stack.Properties.Template = map[string]any{"changed": true}
+			case "missing reservations":
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = nil
+			case "missing", "adoption":
+				lister.desire = nil
+				lister.err = cosmosstorageutils.NewNotFoundError()
+			case "pending":
+				desire.Status.Conditions[0].Status = metav1.ConditionFalse
+			case "stale":
+				desire.Status.ObservedSpecHash = "previous-intent"
+			case "changed intent":
+				cluster.Location = "changed-location"
+			case "old stack target":
+				desire.Spec.TargetResourceID = metadataapi.Must(azcorearm.ParseResourceID(serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource.String() + "/providers/Microsoft.Resources/deploymentStacks/egress-public-ips"))
+				desire.Status.ObservedSpecHash = metadataapi.Must(azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec))
+			case "failed":
+				desire.Status.Error = &armdeploymentstacks.ErrorDetail{Code: ptr.To("Conflict"), Message: ptr.To("raw transport diagnostic")}
+			case "failed resources", "failed resources without error":
+				resource := &armdeploymentstacks.ResourceReferenceExtended{ID: ptr.To(serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0].String())}
+				if state == "failed resources" {
+					resource.Error = &armdeploymentstacks.ErrorDetail{Code: ptr.To("AuthorizationFailed"), Message: ptr.To("permission missing")}
+				}
+				desire.Status.Stack = &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{
+					ProvisioningState: ptr.To(armdeploymentstacks.DeploymentStackProvisioningStateSucceeded),
+					FailedResources:   []*armdeploymentstacks.ResourceReferenceExtended{resource},
+				}}
+			case "degraded":
+				desire.Status.Conditions = append(desire.Status.Conditions, metav1.Condition{Type: azureresourcesapi.DeploymentStackDesireConditionTypeDegraded, Status: metav1.ConditionTrue})
+			case "incomplete stack":
+				desire.Status.Stack = &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{ProvisioningState: ptr.To(armdeploymentstacks.DeploymentStackProvisioningStateCreating)}}
+			case "UDR":
+				cluster.CustomerProperties.Platform.OutboundType = metadataapi.OutboundType("UserDefinedRouting")
+				lister.desire = nil
+			case "unconfirmed MRG":
+				serviceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource = nil
+			case "recorded ID":
+				cluster.ServiceProviderProperties.ClusterServiceID = &pendingID
+				cluster.ServiceProviderProperties.PendingClusterServiceID = nil
+			case "deleting":
+				cluster.ServiceProviderProperties.DeletionTimestamp = ptr.To(metav1.Now())
+			case "live deleting":
+				cachedCluster = cluster.DeepCopy()
+				cluster.ServiceProviderProperties.DeletionTimestamp = ptr.To(metav1.Now())
+			}
+			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, subscription, serviceProviderCluster})
+			require.NoError(t, err)
+			persistedReservations := append([]*azcorearm.ResourceID(nil), serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs...)
+			if state == "invalid reservation" {
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs[0] = &azcorearm.ResourceID{}
+			}
+			mockCS := ocm.NewMockClusterServiceClientSpec(gomock.NewController(t))
+			foundID := pendingID
+			csCluster, err := arohcpv1alpha1.NewCluster().ID(foundID.ClusterID()).HREF(foundID.String()).
+				Azure(arohcpv1alpha1.NewAzure().SubscriptionID(testSubscriptionID).ResourceGroupName(testResourceGroupName).ResourceName(testClusterName).TenantID(testTenantID).ManagedResourceGroupName(testManagedResourceGroup)).Build()
+			require.NoError(t, err)
+			if state != "recorded ID" && state != "deleting" && state != "live deleting" {
+				var found []*arohcpv1alpha1.Cluster
+				if state == "adoption" {
+					found = []*arohcpv1alpha1.Cluster{csCluster}
+				}
+				mockCS.EXPECT().ListClusters(gomock.Any()).Return(ocm.NewSimpleClusterListIterator(found, nil))
+			}
+			if canPost {
+				mockCS.EXPECT().PostCluster(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, builder *arohcpv1alpha1.ClusterBuilder) (*arohcpv1alpha1.Cluster, error) {
+					built, err := builder.Build()
+					require.NoError(t, err)
+					require.Equal(t, pendingID.ClusterID(), built.ID())
+					return csCluster, nil
+				})
+			}
+			syncer := &clusterClusterServiceCreateSyncer{
+				resourcesDBClient:            db,
+				clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cachedCluster}},
+				serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{ServiceProviderClusters: []*coreapi.ServiceProviderCluster{serviceProviderCluster}},
+				subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{subscription}},
+				managementClusterLister:      &fleetlistertesting.SliceManagementClusterLister{ManagementClusters: []*fleetapi.ManagementCluster{newTestManagementCluster()}},
+				deploymentStackDesireLister:  lister,
+				clustersServiceClient:        mockCS,
+			}
+			if state == "live deleting" {
+				require.True(t, syncer.needsWork(ctx, cachedCluster), "active cache must reach the live GET")
+				require.False(t, syncer.needsWork(ctx, cluster), "live deletion must stop creation")
+			}
+			err = syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName})
+			switch state {
+			case "UDR":
+				ready, gateErr := syncer.createPreconditionNodePoolEgressPublicIPs(ctx, cluster, serviceProviderCluster, subscription)
+				require.NoError(t, gateErr)
+				require.True(t, ready)
+				require.ErrorContains(t, err, "unknown value")
+			default:
+				require.NoError(t, err)
+			}
+			stored, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
+			require.NoError(t, err)
+			if canPost || state == "adoption" || state == "recorded ID" {
+				require.NotNil(t, stored.ServiceProviderProperties.ClusterServiceID)
+				require.Equal(t, foundID, *stored.ServiceProviderProperties.ClusterServiceID)
+			} else {
+				require.Nil(t, stored.ServiceProviderProperties.ClusterServiceID)
+			}
+			storedSPC, err := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+			require.NoError(t, err)
+			require.Equal(t, persistedReservations, storedSPC.Status.ReservedNodePoolEgressPublicIPResourceIDs)
+			if observation || state == "nil target" || state == "invalid target" || state == "nil reservation" || state == "invalid reservation" || state == "target case stale hash" || state == "target case" {
+				serviceProviderCluster.Status.ReservedNodePoolEgressPublicIPResourceIDs = nil
+				reserveTestNodePoolEgressPublicIPs(serviceProviderCluster, cluster)
+				lister.desire = success
+				mockCS.EXPECT().ListClusters(gomock.Any()).Return(ocm.NewSimpleClusterListIterator(nil, nil))
+				mockCS.EXPECT().PostCluster(gomock.Any(), gomock.Any()).Return(csCluster, nil)
+				require.NoError(t, syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName}), "fresh observations in either order must converge")
+				stored, err = db.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
+				require.NoError(t, err)
+				require.Equal(t, pendingID, *stored.ServiceProviderProperties.ClusterServiceID)
 			}
 		})
 	}
