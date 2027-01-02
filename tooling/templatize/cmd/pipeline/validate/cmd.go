@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/Azure/ARO-HCP/tooling/templatize/cmd/pipeline/validate/stackscopes"
 )
 
 func NewCommand() (*cobra.Command, error) {
@@ -47,6 +49,11 @@ func NewCommand() (*cobra.Command, error) {
 	if err := BindValidationOptions(opts, cmd); err != nil {
 		return nil, err
 	}
+	stackScopes, err := stackscopes.NewCommand()
+	if err != nil {
+		return nil, err
+	}
+	cmd.AddCommand(stackScopes)
 	return cmd, nil
 }
 
