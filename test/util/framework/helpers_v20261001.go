@@ -761,6 +761,52 @@ func GetNodePool20261001(
 	return &resp.NodePool, nil
 }
 
+// CheckNodePoolActiveVersion does a GET on the node pool via the v20261001 API and returns an error
+// if ActiveVersions does not contain exactly the expectedVersion (and nothing else). During an
+// upgrade, multiple versions may be active while old nodes are drained; this check passes only once
+// the rollout is complete.
+func CheckNodePoolActiveVersion(
+	ctx context.Context,
+	nodePoolsClient *hcpsdk20261001.NodePoolsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	nodePoolName string,
+	expectedVersion string,
+) error {
+	np, err := GetNodePool20261001(ctx, nodePoolsClient, resourceGroupName, hcpClusterName, nodePoolName)
+	if err != nil {
+		return fmt.Errorf("GET node pool %s: %w", nodePoolName, err)
+	}
+	if np.Properties == nil || np.Properties.Status == nil {
+		return fmt.Errorf("node pool %s has no status", nodePoolName)
+	}
+	activeVersions := np.Properties.Status.ActiveVersions
+	if len(activeVersions) == 0 {
+		return fmt.Errorf("node pool %s has no active versions", nodePoolName)
+	}
+	if len(activeVersions) != 1 {
+		versions := make([]string, len(activeVersions))
+		for i, v := range activeVersions {
+			if v.Version != nil {
+				versions[i] = *v.Version
+			} else {
+				versions[i] = "<nil>"
+			}
+		}
+		return fmt.Errorf("node pool %s has %d active versions %v, expected only %s",
+			nodePoolName, len(activeVersions), versions, expectedVersion)
+	}
+	if activeVersions[0].Version == nil || *activeVersions[0].Version != expectedVersion {
+		actual := "<nil>"
+		if activeVersions[0].Version != nil {
+			actual = *activeVersions[0].Version
+		}
+		return fmt.Errorf("node pool %s active version is %s, expected %s",
+			nodePoolName, actual, expectedVersion)
+	}
+	return nil
+}
+
 // --- Functions from per_test_framework.go ---
 
 func (tc *perItOrDescribeTestContext) Get20261001ClientFactory(ctx context.Context) (*hcpsdk20261001.ClientFactory, error) {

@@ -73,9 +73,9 @@ func SelectNodesBelongingToNodePool(nodes []corev1.Node, nodePoolName string) ([
 	return byLabel[shortestLabelValue], nil
 }
 
-// NodePoolReleaseImages returns release image refs from node.Status.Images for nodes in the given pool
+// NodePoolNodeNames returns the set of node names for nodes in the given pool
 // (lists nodes, then SelectNodesBelongingToNodePool). nodePoolName must be non-empty.
-func NodePoolReleaseImages(ctx context.Context, adminRESTConfig *rest.Config, nodePoolName string) (set.Set[string], error) {
+func NodePoolNodeNames(ctx context.Context, adminRESTConfig *rest.Config, nodePoolName string) (set.Set[string], error) {
 	kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kubernetes client: %w", err)
@@ -88,13 +88,9 @@ func NodePoolReleaseImages(ctx context.Context, adminRESTConfig *rest.Config, no
 	if err != nil {
 		return nil, err
 	}
-	images := set.Set[string]{}
+	names := set.Set[string]{}
 	for i := range nodes {
-		for _, img := range nodes[i].Status.Images {
-			for _, name := range img.Names {
-				images.Insert(name)
-			}
-		}
+		names.Insert(nodes[i].Name)
 	}
-	return images, nil
+	return names, nil
 }
