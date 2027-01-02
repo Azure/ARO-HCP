@@ -122,7 +122,7 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentNeedsWork(cluster *corea
 
 	// we need these identities to exclude them from deny assignments.
 	identities := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
-	if len(identities.ControlPlaneOperators) == 0 || len(identities.DataPlaneOperators) == 0 || identities.ServiceManagedIdentity == nil {
+	if len(identities.ControlPlaneOperators) == 0 || identities.ServiceManagedIdentity == nil {
 		return false
 	}
 	for _, v := range identities.ControlPlaneOperators {
@@ -130,13 +130,7 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentNeedsWork(cluster *corea
 			return false
 		}
 	}
-	for _, v := range identities.DataPlaneOperators {
-		if v == nil {
-			return false
-		}
-	}
-
-	// Wait for all configured principal IDs before reconciling deny assignments.
+	// Wait for all required principal IDs before reconciling deny assignments.
 	if !c.principalIDsResolvable(cluster, serviceProviderCluster) {
 		return false
 	}
@@ -167,11 +161,6 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 			return false
 		}
 	}
-	for _, identity := range dataPlaneIdentities {
-		if identity == nil || identity.PrincipalID == nil || len(*identity.PrincipalID) == 0 || identity.RetrievalError != nil {
-			return false
-		}
-	}
 	serviceManagedIdentity := serviceProviderCluster.Status.MSIManagedIdentities.ServiceManagedIdentity
 	if serviceManagedIdentity == nil || serviceManagedIdentity.PrincipalID == nil || len(*serviceManagedIdentity.PrincipalID) == 0 {
 		return false
@@ -185,8 +174,43 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 			return false
 		}
 	}
-	for _, identityResourceID := range identities.DataPlaneOperators {
+	// A disabled AutoNode identity can still have a mirror. It must not block readiness.
+	inactiveKeys := map[string]bool{}
+	for operatorName, id := range identities.DataPlaneOperators {
+		if operatorName != operatorAutoNode || cluster.IsAutoNodeEnabled() || id == nil {
+			continue
+		}
+		if key := strings.ToLower(id.String()); key != "" {
+			inactiveKeys[key] = true
+		}
+	}
+	hasRequiredDataPlaneIdentity := false
+	for operatorName, identityResourceID := range identities.DataPlaneOperators {
+		if operatorName == operatorAutoNode && !cluster.IsAutoNodeEnabled() {
+			continue
+		}
+		if identityResourceID == nil {
+			return false
+		}
+		hasRequiredDataPlaneIdentity = true
+		// An active operator still needs a shared identity, regardless of map iteration order.
+		for key := range inactiveKeys {
+			if strings.EqualFold(key, identityResourceID.String()) {
+				delete(inactiveKeys, key)
+			}
+		}
 		if _, err := resolvePrincipalID(serviceProviderCluster, identityResourceID); err != nil {
+			return false
+		}
+	}
+	if !hasRequiredDataPlaneIdentity {
+		return false
+	}
+	for key, identity := range dataPlaneIdentities {
+		if inactiveKeys[key] {
+			continue
+		}
+		if !hasResolvedDataPlanePrincipalID(identity) {
 			return false
 		}
 	}
@@ -649,13 +673,18 @@ func resolvePrincipalIDs(serviceProviderCluster *coreapi.ServiceProviderCluster,
 	return principalIDs, nil
 }
 
+func hasResolvedDataPlanePrincipalID(identity *coreapi.ServiceProviderClusterDataPlaneOperatorManagedIdentity) bool {
+	return identity != nil && identity.PrincipalID != nil && len(*identity.PrincipalID) > 0 && identity.RetrievalError == nil
+}
+
 // resolvePrincipalID returns the resolved Azure principal ID for a single managed-identity resource
 // ID, looked up among the identities the backend has mirrored onto the ServiceProviderCluster:
 // the control plane operators and the service managed identity (MSIManagedIdentities), and the data
 // plane operators (DataPlaneOperatorsManagedIdentities). The maps are keyed by the fully lowercased
 // resource ID. It returns an error when the identity is not tracked yet or its principal ID has not
 // been resolved (nil/empty), so the caller waits and retries rather than writing a deny assignment
-// with a missing exclusion.
+// with a missing exclusion. For a data-plane identity, a retrieval error also prevents use of its
+// cached principal ID.
 func resolvePrincipalID(serviceProviderCluster *coreapi.ServiceProviderCluster, identityResourceID *azcorearm.ResourceID) (string, error) {
 	key := strings.ToLower(identityResourceID.String())
 
@@ -667,7 +696,7 @@ func resolvePrincipalID(serviceProviderCluster *coreapi.ServiceProviderCluster, 
 		strings.ToLower(smi.ResourceID.String()) == key && smi.PrincipalID != nil && len(*smi.PrincipalID) > 0 {
 		return *smi.PrincipalID, nil
 	}
-	if identity := serviceProviderCluster.Status.DataPlaneOperatorsManagedIdentities.Identities[key]; identity != nil && identity.PrincipalID != nil && len(*identity.PrincipalID) > 0 {
+	if identity := serviceProviderCluster.Status.DataPlaneOperatorsManagedIdentities.Identities[key]; hasResolvedDataPlanePrincipalID(identity) {
 		return *identity.PrincipalID, nil
 	}
 
