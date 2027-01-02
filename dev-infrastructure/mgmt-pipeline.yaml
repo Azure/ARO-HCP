@@ -622,9 +622,14 @@ resourceGroups:
         resourceGroup: service
         step: output
         name: fleet
+    # Run at cluster-create completion, not after the post-cluster ARMStack:
+    # the fleet Reader grant must land as early as possible so Azure RBAC
+    # propagation (15-25m) completes before fleet's first reconcile
+    # (ARO-31421). The stack dependency predates the Go cluster-create
+    # split (656ead0e8e), when the stack still created the AKS cluster.
     dependsOn:
     - resourceGroup: management
-      step: cluster
+      step: cluster-create
   - name: fleet-subscription-permissions
     action: ARM
     template: templates/fleet-subscription-permissions.bicep
@@ -636,9 +641,13 @@ resourceGroups:
         resourceGroup: service
         step: output
         name: fleet
+    # Same ARO-31421 rationale as svc-mgmt-aks-permissions above: the
+    # subscription Reader grant covers the fleet SKU/quota reads and must
+    # propagate before fleet's first reconcile; it needs only the fleet MI
+    # (service/output), not the post-cluster ARMStack.
     dependsOn:
     - resourceGroup: management
-      step: cluster
+      step: cluster-create
   - name: upgrade-aks-cluster
     action: Shell
     command: ./upgrade-aks-cluster.sh
