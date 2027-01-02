@@ -105,6 +105,29 @@ kube-prometheus-stack:
           regex: 'velero\.io;DeleteBackupRequest;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*'
           targetLabel: namespace
           replacement: '${1}'
+        # KSM's nilIsZero also covers missing history and missing timestamps.
+        # Publish the gauge only for a timestamp or an unambiguous first install.
+        # Give the raw gauge a separate name so an older ServiceMonitor cannot
+        # publish an unverified zero during rollout.
+        # Exclude unset timestamps serialized as the Unix epoch or year one.
+        - action: replace
+          sourceLabels: [__name__, aro_install_cp_completed, aro_install_completion_time]
+          regex: 'hostedClusterAPI_install_completed_time_seconds_raw;Completed;[2-9][0-9]{3}-.+'
+          targetLabel: __name__
+          replacement: hostedClusterAPI_install_completed_time_seconds
+        # Neither history may show completion. Check the oldest retained entry
+        # so a new Partial upgrade cannot qualify a legacy install. Match the
+        # RP's minVersionsWithValidSuccessCondition for stable 4.x releases.
+        - action: replace
+          sourceLabels: [__name__, aro_install_cp_completed, aro_install_guest_completed, aro_install_oldest_state, aro_install_oldest_version]
+          regex: 'hostedClusterAPI_install_completed_time_seconds_raw;;;Partial;4\.(20\.(1[5-9]|[2-9][0-9]|[1-9][0-9]{2,})|21\.[1-9][0-9]*|(2[2-9]|[3-9][0-9])\.[0-9]+)'
+          targetLabel: __name__
+          replacement: hostedClusterAPI_install_completed_time_seconds
+        - action: drop
+          sourceLabels: [__name__]
+          regex: hostedClusterAPI_install_completed_time_seconds_raw
+        - action: labeldrop
+          regex: 'aro_install_(completion_time|cp_completed|guest_completed|oldest_state|oldest_version)'
     image:
       registry: "{{ .mgmt.prometheus.kubeStateMetrics.image.registry }}"
       repository: "{{ .mgmt.prometheus.kubeStateMetrics.image.repository }}"
@@ -185,6 +208,21 @@ kube-prometheus-stack:
                 type: Gauge
                 gauge:
                   path: [metadata, deletionTimestamp]
+                  nilIsZero: true
+            # Control-plane history is newest first. A Partial upgrade leaves
+            # the preceding Completed entry visible even without guest workers.
+            - name: "install_completed_time_seconds_raw"
+              help: "Unix time of the latest completed HostedCluster control-plane rollout, or zero before completion. The ServiceMonitor filters ambiguous zeros."
+              labelsFromPath:
+                aro_install_completion_time: [status, controlPlaneVersion, history, "[state=Completed]", completionTime]
+                aro_install_cp_completed: [status, controlPlaneVersion, history, "[state=Completed]", state]
+                aro_install_guest_completed: [status, version, history, "[state=Completed]", state]
+                aro_install_oldest_state: [status, controlPlaneVersion, history, "-1", state]
+                aro_install_oldest_version: [status, controlPlaneVersion, history, "-1", version]
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, controlPlaneVersion, history, "[state=Completed]", completionTime]
                   nilIsZero: true
           - groupVersionKind:
               group: velero.io
