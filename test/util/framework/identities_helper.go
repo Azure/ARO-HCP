@@ -511,7 +511,7 @@ func (tc *perItOrDescribeTestContext) DeleteUserAssignedIdentities(ctx context.C
 		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -616,12 +616,12 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return err
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return err
 	}
@@ -1490,7 +1490,7 @@ func (tc *perItOrDescribeTestContext) EnsureIdentityRoleAssignments(
 	}
 
 	// Get the managed identity
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -1686,6 +1686,11 @@ func (tc *perItOrDescribeTestContext) assignRoleToIdentity(
 // to grant data-plane roles (e.g. Managed HSM Crypto User) to a cluster's
 // control-plane operator identity, whose resource ID is exposed on the cluster
 // params via UserAssignedIdentitiesProfile.ControlPlaneOperators.
+//
+// Prefer this over building an armmsi client in a spec: pooled identities live
+// in MSI container resource groups shared by every spec in the run, so these
+// reads are a routine source of Microsoft.ManagedIdentity 429s (ARO-31079), and
+// the client built here carries the suite's throttle-tolerant retry policy.
 func (tc *perItOrDescribeTestContext) GetUserAssignedIdentityPrincipalID(ctx context.Context, identityResourceID string) (string, error) {
 	resourceID, err := azcorearm.ParseResourceID(identityResourceID)
 	if err != nil {
@@ -1697,7 +1702,7 @@ func (tc *perItOrDescribeTestContext) GetUserAssignedIdentityPrincipalID(ctx con
 		return "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
