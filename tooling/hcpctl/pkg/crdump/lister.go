@@ -26,16 +26,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const (
-	clusterIDLabelKey = "api.openshift.com/id"
-)
-
-const (
-	ManifestWorkCRD       = "manifestworks.work.open-cluster-management.io"
-	ManagedClusterCRD     = "managedclusters.cluster.open-cluster-management.io"
-	ManagedClusterInfoCRD = "managedclusterinfos.internal.open-cluster-management.io"
-)
-
 type CustomResourceLister interface {
 	ListCRDs(ctx context.Context) (*apiextensionsv1.CustomResourceDefinitionList, error)
 	ListCRs(
@@ -68,14 +58,13 @@ func (l *customResourceLister) ListCRDs(ctx context.Context) (*apiextensionsv1.C
 }
 
 func (l *customResourceLister) ListCRs(ctx context.Context, hostedClusterNamespace string, crdList *apiextensionsv1.CustomResourceDefinitionList) ([]*unstructured.UnstructuredList, error) {
-	clusterID, err := l.getClusterID(ctx, hostedClusterNamespace)
-	if err != nil {
+	if err := l.validateNamespace(ctx, hostedClusterNamespace); err != nil {
 		return nil, err
 	}
 
 	var allCRs []*unstructured.UnstructuredList
 	for _, crd := range crdList.Items {
-		crList, err := l.listCRsForCRD(ctx, &crd, hostedClusterNamespace, clusterID)
+		crList, err := l.listCRsForCRD(ctx, &crd, hostedClusterNamespace)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list CRs for CRD %s: %w", crd.Name, err)
 		}
@@ -95,13 +84,12 @@ func (l *customResourceLister) StreamCRs(
 	hostedClusterNamespace string,
 	crdList *apiextensionsv1.CustomResourceDefinitionList,
 	crChan chan<- *unstructured.UnstructuredList) error {
-	clusterID, err := l.getClusterID(ctx, hostedClusterNamespace)
-	if err != nil {
+	if err := l.validateNamespace(ctx, hostedClusterNamespace); err != nil {
 		return err
 	}
 
 	for _, crd := range crdList.Items {
-		crList, err := l.listCRsForCRD(ctx, &crd, hostedClusterNamespace, clusterID)
+		crList, err := l.listCRsForCRD(ctx, &crd, hostedClusterNamespace)
 		if err != nil {
 			return fmt.Errorf("failed to list CRs for CRD %s: %w", crd.Name, err)
 		}
@@ -114,7 +102,7 @@ func (l *customResourceLister) StreamCRs(
 	return nil
 }
 
-func (l *customResourceLister) listCRsForCRD(ctx context.Context, crd *apiextensionsv1.CustomResourceDefinition, namespace, clusterID string) (*unstructured.UnstructuredList, error) {
+func (l *customResourceLister) listCRsForCRD(ctx context.Context, crd *apiextensionsv1.CustomResourceDefinition, namespace string) (*unstructured.UnstructuredList, error) {
 	version, err := getStorageVersion(crd)
 	if err != nil {
 		return nil, err
@@ -122,72 +110,21 @@ func (l *customResourceLister) listCRsForCRD(ctx context.Context, crd *apiextens
 
 	gvk := getGVK(crd, version)
 
-	if !l.shouldFetchCR(crd, namespace, clusterID) {
-		// Skip this CRD
+	if !isNamespaceScoped(crd) {
 		return &unstructured.UnstructuredList{}, nil
 	}
 
-	listOpts := l.getListOptions(crd, namespace, clusterID)
-	crList, err := l.list(ctx, gvk, listOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return crList, nil
+	return l.list(ctx, gvk, client.InNamespace(namespace))
 }
 
-func (l *customResourceLister) getListOptions(crd *apiextensionsv1.CustomResourceDefinition, namespace, clusterID string) []client.ListOption {
-	switch crd.Name {
-	case ManifestWorkCRD:
-		return []client.ListOption{
-			client.InNamespace("local-cluster"),
-			// For manifestwork, filter by cluster ID label.
-			client.MatchingLabels{clusterIDLabelKey: clusterID},
-		}
-	case ManagedClusterCRD:
-		// For managed cluster cr, the name is of the resource is the cluster ID.
-		return []client.ListOption{
-			client.MatchingFields{"metadata.name": clusterID},
-		}
-	case ManagedClusterInfoCRD:
-		// managed cluster info cr resides in the namespace named after the cluster ID.
-		return []client.ListOption{
-			client.InNamespace(clusterID),
-		}
-	default:
-		// For other crds, only list namespace-scoped resources.
-		if isNamespaceScoped(crd) {
-			return []client.ListOption{client.InNamespace(namespace)}
-		}
-		// cluster-scoped CRDs that aren't in the OCM API list
-		return []client.ListOption{}
+func (l *customResourceLister) validateNamespace(ctx context.Context, namespace string) error {
+	if namespace == "" {
+		return fmt.Errorf("hosted cluster namespace is required")
 	}
-}
-func (l *customResourceLister) shouldFetchCR(crd *apiextensionsv1.CustomResourceDefinition, namespace, clusterID string) bool {
-	// Check if this is a special OCM CRD
-	switch crd.Name {
-	case ManifestWorkCRD, ManagedClusterCRD, ManagedClusterInfoCRD:
-		return true
-	default:
-		if isNamespaceScoped(crd) {
-			return true
-		}
-		// cluster-scoped CRD that isn't in the OCM API list
-		return false
+	if err := l.k8sclient.Get(ctx, client.ObjectKey{Name: namespace}, &corev1.Namespace{}); err != nil {
+		return fmt.Errorf("failed to get namespace '%s': %w", namespace, err)
 	}
-}
-
-func (l *customResourceLister) getClusterID(ctx context.Context, namespace string) (string, error) {
-	ns := &corev1.Namespace{}
-	if err := l.k8sclient.Get(ctx, client.ObjectKey{Name: namespace}, ns); err != nil {
-		return "", fmt.Errorf("failed to get namespace '%s': %w", namespace, err)
-	}
-
-	clusterID, ok := ns.Labels[clusterIDLabelKey]
-	if !ok {
-		return "", fmt.Errorf("namespace %s missing label %s", namespace, clusterIDLabelKey)
-	}
-
-	return clusterID, nil
+	return nil
 }
 
 func (l *customResourceLister) list(ctx context.Context, gvk schema.GroupVersionKind, opts ...client.ListOption) (*unstructured.UnstructuredList, error) {

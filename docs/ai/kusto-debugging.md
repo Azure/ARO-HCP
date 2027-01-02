@@ -41,14 +41,14 @@ the discovery chain for resolving correlation IDs into the magic strings
 - `backendLogs` links to `frontendLogs` via `correlation_request_id` and contains state dumps from controllers.
 - **Kubernetes events**: `database('ServiceLogs').table('kubernetesEvents')` — scope `cluster`, `eventNamespace`,
   `objectName`, `reason`. Snapshot `controlPlaneEvents` / `hypershift/events` use this table. See
-  [kubernetes-events.md](../../tooling/hcpctl/pkg/agent/prompts/exemplars/kubernetes-events.md).
+  [control-plane event diagnostics](../../tooling/hcpctl/pkg/snapshot/queries/hypershift/controlPlaneEvents/README.md).
 - `containerLogs` is filtered by `namespace_name` and `container_name` to isolate HyperShift logs.
 - **mgmt-agent** (`container_name == 'mgmt-agent-controller'`, Service database, management `cluster`):
-  `log.msg == 'resource event'` — CR add/update/delete with full `log.object` (Hypershift, ACM, CAPI,
+  `log.msg == 'resource event'` — CR add/update/delete with full `log.object` (HyperShift, CAPI,
   `multitenancy.acn.azure.com`, …). `log.msg == 'pod event'` — pod lifecycle with full Pod in `log.object`.
   Write ad-hoc scoped queries; do not expect these in the snapshot dump. See
-  [mgmt-agent-event-logs.md](../../tooling/hcpctl/pkg/agent/prompts/exemplars/mgmt-agent-event-logs.md).
-- Maestro bundle tracking joins `containerLogs` + `backendLogs`/`clustersServiceLogs` via bundle ID extraction.
+  [snapshot fields and recording semantics](../../tooling/hcpctl/pkg/agent/prompts/system/70_available_data_sources.md).
+- Scope `kubeApplierLogs` by resource group and subscription. Use the Clusters Service cluster ID to correlate HyperShift operator logs.
 - Hosted cluster namespaces on management clusters take the form `ocm-arohcp<env>-<cid>-<id>`, where `cid` is the Clusters Service internal cluster ID (an opaque hash like `2iig1flm0pfjr9h8kkg6ggbjig1p3fpa`). Use `| distinct pod_name, container_name` within such a namespace to enumerate available pods/containers.
 - Use `| where namespace_name !contains 'ocm-arohcp'` against `database('HostedControlPlaneLogs').table('containerLogs')` to review management-cluster-level components.
 - The Kusto ingest mappings and table schemas live in [dev-infrastructure/modules/logs/kusto/tables/](../../dev-infrastructure/modules/logs/kusto/tables/) — consult them when a query needs a column you haven't seen used before.

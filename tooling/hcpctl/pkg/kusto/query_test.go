@@ -651,14 +651,16 @@ func TestOrchestrationSummaryAndWindows(t *testing.T) {
 	assert.Equal(t, strings.Split(logKQL, "| order by")[0], strings.Split(summaryKQL, "| summarize")[0])
 	assert.Contains(t, summaryKQL, "estimatedBytes = sum(estimate_data_size(*))")
 	assert.NotContains(t, summaryKQL, "| order by")
-	for _, source := range []string{"hypershift", "acm-agent"} {
+	for _, source := range []string{"hypershift", "kube-applier"} {
 		assert.Contains(t, logKQL, `source = "`+source+`"`)
 	}
 	assert.Contains(t, logKQL, "resource_id startswith '/subscriptions/test-sub/resourceGroups/test-rg/'")
 	assert.Contains(t, logKQL, "| where isnotempty(cid)\n    | distinct cid")
 	assert.NotContains(t, logKQL, "toscalar")
 	assert.NotContains(t, logKQL, "limit 1")
-	assert.Equal(t, 2, strings.Count(logKQL, "has_any (_cs_cluster_ids)"))
+	assert.Equal(t, 1, strings.Count(logKQL, "has_any (_cs_cluster_ids)"))
+	assert.Contains(t, logKQL, "resource_group =~ 'test-rg'")
+	assert.Contains(t, logKQL, "subscription_id =~ 'test-sub'")
 
 	data.Summarize = false
 	queries, err := f.BuildTimeWindows(def, data, opts.TimestampMin, opts.TimestampMax, 5*time.Minute)

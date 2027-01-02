@@ -112,7 +112,7 @@ Use port-forward (`kubectl port-forward -n maestro svc/maestro 8002:8000`) inste
 
 ### Related Runbook: Stuck Cluster Deletion
 
-If soft-deleted ResourceBundles are causing the Maestro Agent to keep recreating ManifestWorks on the management cluster (agent ignores `deleted_at`), see [Cleanup Stuck Cluster Deletion — Scenario 7](cleanup-stuck-cluster-deletion.md#scenario-7-maestro-agent-ignores-soft-deleted-resourcebundles-cloudevents-desync) for the full resolution procedure (scale down the agent, clean ManifestWorks, scale back up).
+For HostedCluster deletion and namespace finalizer checks, see [Cleanup Stuck Cluster Deletion](cleanup-stuck-cluster-deletion.md).
 
 ## Related Components
 

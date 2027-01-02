@@ -65,7 +65,7 @@ Columns: `timestamp`, `environment`, `region`, `cluster`, `event` (Add/Update/De
 Kubernetes object).
 
 **Recording semantics:**
-- Non-Pod resources (HyperShift, CAPI, ACM, Azure networking CRDs, Namespaces) emit
+- Non-Pod resources (HyperShift, CAPI, Azure networking CRDs, Namespaces) emit
   a row on every informer event (Add, Update, Delete).
 - Pods emit only on Add/Delete and when a container's **state type** transitions
   (Waiting↔Running↔Terminated). Field-level changes within the same state type

@@ -2,7 +2,7 @@
 
 ## Summary
 
-Lists fired or active Prometheus/metric alerts during the time window for ARO-HCP service namespaces (clusters-service, maestro, hypershift, fleet, etc.).
+Lists fired or active Prometheus/metric alerts during the time window for ARO-HCP service namespaces (such as clusters-service, hypershift and fleet).
 
 ## What to Look For
 
