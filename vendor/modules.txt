@@ -209,8 +209,8 @@ github.com/Azure/azure-kusto-go/azkustodata/trusted_endpoints
 github.com/Azure/azure-kusto-go/azkustodata/types
 github.com/Azure/azure-kusto-go/azkustodata/utils
 github.com/Azure/azure-kusto-go/azkustodata/value
-# github.com/Azure/azure-kusto-go/azkustoingest v1.2.1
-## explicit; go 1.24.0
+# github.com/Azure/azure-kusto-go/azkustoingest v1.2.4
+## explicit; go 1.25.0
 github.com/Azure/azure-kusto-go/azkustoingest
 github.com/Azure/azure-kusto-go/azkustoingest/ingestoptions
 github.com/Azure/azure-kusto-go/azkustoingest/internal/gzip

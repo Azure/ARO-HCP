@@ -22,8 +22,8 @@ cloud.google.com/go/trace v1.17.0 h1:7+RAkTVGq3rmO2G74BdhpP1Bvbk3rFWzGt1MfMfHBt8
 cloud.google.com/go/trace v1.17.0/go.mod h1:GTuZUt8sliPaEYVumjlXAjc4ClYld/nxWBALepV7Mx4=
 github.com/Azure/azure-kusto-go/azkustodata v1.2.4 h1:H/aNM3iOvcWHJS8iZ/PdQ3drlPZCA2YAb6ZiMjUzX9g=
 github.com/Azure/azure-kusto-go/azkustodata v1.2.4/go.mod h1:JaVTzDp0jdvvwMm+BBYVmxQbhIX0jif1Ij/vmeqMS6s=
-github.com/Azure/azure-kusto-go/azkustoingest v1.2.1 h1:VM846Tko7Pm8XoyxSbe+dUxgLooT+zCBI7ZX3d0lg5Q=
-github.com/Azure/azure-kusto-go/azkustoingest v1.2.1/go.mod h1:rQO8D24q/a/2OMgtsiIo2HcBC6Ub3f+6WF2ttK7aN3I=
+github.com/Azure/azure-kusto-go/azkustoingest v1.2.4 h1:ZdO2WEBJGp/8ZiL/R+xiqdZ3ABi+V3JZgBiV3Mdrq4U=
+github.com/Azure/azure-kusto-go/azkustoingest v1.2.4/go.mod h1:M12ttIE64gFta/o88Y1spPWMZl/wxQeogMXzY/OeLUI=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 h1:5H6YRLGMoC8z5aXpxqcD6FfswI8mwoVNHSecvIoazt4=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0/go.mod h1:Sk63W6X/TElfcE2BknMYg0Q9JuCpebgjnHcbs5md4NM=
 github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 h1:w3gDUJlJ0BfBsHH02DCBDwbkmMSXJqBj6nBOCo9iocY=
