@@ -58,7 +58,7 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 				Expect(v2.Validate()).To(Succeed(), "HyperShift v2 prerequisites should be available before cluster creation")
 			}
 			if tc.UsePooledIdentities() {
-				err := tc.AssignIdentityContainers(ctx, 1, framework.IdentityContainerAssignmentRetryInterval)
+				err := tc.AssignIdentityContainers()
 				Expect(err).NotTo(HaveOccurred(), "failed to assign pooled identity containers")
 			}
 
