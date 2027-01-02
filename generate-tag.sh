@@ -29,7 +29,7 @@ then
     fi
 fi
 
-if [[ -n "${DEPLOY_ENV:-}" ]] && [[ "${DEPLOY_ENV}" == "pers" ]]
+if [[ -n "${DEPLOY_ENV:-}" ]] && [[ "${DEPLOY_ENV}" == "pers" || "${DEPLOY_ENV}" == "perk" ]]
 then
     tag="test-${USER}-${tag}"
 fi

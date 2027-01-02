@@ -1757,6 +1757,115 @@ clouds:
           fleet:
             nodePoolPlanning:
               profile: "development"
+      perk:
+        # Regional overrides
+        regions:
+          switzerlandnorth:
+            oidc:
+              storageAccount:
+                privateLinkLocation: germanywestcentral
+          westus:
+            oidc:
+              storageAccount:
+                privateLinkLocation: westus3
+        # this is the personal DEV environment with an engineer-owned Kusto
+        # cluster; see docs/personal-dev.md ("Personal dev Kusto cluster")
+        defaults:
+          kusto:
+            manageInstance: true
+            location: "{{ .ctx.region }}"
+            rg: "hcp-kusto-pers-{{ .ctx.regionShort }}"
+            kustoName: "kusto-pers-{{ .ctx.regionShort }}"
+            sku: "Dev(No SLA)_Standard_E2a_v4"
+            tier: "Basic"
+            enableAutoScale: false
+            autoScaleMin: 1
+            autoScaleMax: 2
+          auditLogsEventHub:
+            enabled: true
+            namespace: "hcp-{{ .ctx.environment }}-{{ .ctx.regionShort }}-auditlogs-eh"
+            rg: "hcp-underlay-{{ .ctx.environment }}-{{ .ctx.regionShort }}"
+            sku: "Standard"
+          # Service Key Vault
+          serviceKeyVault:
+            assignNSP: false
+          # Cluster Service
+          clustersService:
+            postgres:
+              deploy: false
+              password: 'TheBlurstOfTimes'
+              containerizedDb:
+                image: "docker.io/library/postgres:14.2"
+                pvcCapacity: 512Mi
+          # Geneva
+          geneva:
+            logs:
+              manage: Disabled
+          # DNS
+          dns:
+            regionalSubdomain: '{{ .ctx.regionShort }}'
+          # Maestro
+          maestro:
+            postgres:
+              deploy: false
+              password: 'TheBlurstOfTimes'
+              containerizedDb:
+                image: "docker.io/library/postgres:14.2"
+                pvcCapacity: 512Mi
+            server:
+              mqttClientName: 'maestro-server-{{ .ctx.regionShort }}'
+              certSAN: 'maestro-server-{{ .ctx.regionShort }}.maestro.{{ .ctx.regionShort }}.hcpsvc.osadev.cloud'
+              certCN: 'server.maestro.{{ .ctx.regionShort }}.hcpsvc.osadev.cloud'
+            agent:
+              certSAN: 'hcp-underlay-{{ .ctx.regionShort }}-mgmt-{{ .ctx.stamp }}.maestro.{{ .ctx.regionShort }}.hcpsvc.osadev.cloud'
+              certCN: 'mgmt-{{ .ctx.stamp }}.maestro.{{ .ctx.regionShort }}.hcpsvc.osadev.cloud'
+          # Frontend
+          frontend:
+            audit:
+              connectSocket: false
+            cosmosDB:
+              private: false
+              zoneRedundantMode: 'Disabled'
+          # MC
+          mgmt:
+            rg: "hcp-underlay-{{ .ctx.environment }}-{{ .ctx.regionShort }}-mgmt-{{ .ctx.stamp }}"
+            aks:
+              name: "{{ .ctx.environment }}-{{ .ctx.regionShort }}-mgmt-{{ .ctx.stamp }}"
+              systemAgentPool:
+                maxCount: 4
+                osDiskSizeGB: 32
+                vmSize: Standard_D4s_v3
+              userAgentPool:
+                maxCount: 6
+                osDiskSizeGB: 100
+                vmSize: Standard_D4s_v3
+                secondaryNicCount: 1
+              infraAgentPool:
+                osDiskSizeGB: 64
+                vmSize: 'Standard_D4s_v3'
+            applyKubeletFixes: false
+            azureCnsCpuLimits: false
+          # SVC
+          svc:
+            rg: "hcp-underlay-{{ .ctx.environment }}-{{ .ctx.regionShort }}-svc"
+            aks:
+              name: "{{ .ctx.environment }}-{{ .ctx.regionShort }}-svc"
+              # Pre-existing clusters cannot be redeployed onto this and must be
+              # recreated; see docs/personal-dev.md.
+              systemPoolOnly: true
+              systemAgentPool:
+                minCount: 3
+                maxCount: 5
+                # DDSv5 is cheaper than DDSv6 in westus3 and has quota headroom in the personal DEV subscription.
+                vmSize: 'Standard_D4ds_v5'
+                osDiskSizeGB: 64
+              userAgentPool:
+                name: 'u64d8dsv5'
+                vmSize: 'Standard_D8ds_v5'
+                osDiskSizeGB: 64
+          fleet:
+            nodePoolPlanning:
+              profile: "development"
       perf:
         defaults:
           kusto:

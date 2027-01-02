@@ -21,6 +21,18 @@ environments:
     regionShortSuffix:
       variable: USER
       length: 4
+- name: perk
+  description: |
+    Personal development and testing against the engineer-owned
+    personal Kusto cluster (see docs/personal-dev.md).
+  defaults:
+    region: westus3
+    cloud: dev
+    ev2Cloud: public
+    cxStamp: 1
+    regionShortSuffix:
+      variable: USER
+      length: 4
 - name: ci00
   description: |
     CI infra shard0 - PR end-to-end tests (fallback).

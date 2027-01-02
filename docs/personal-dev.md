@@ -57,7 +57,7 @@ The creation process can take up to 20 minutes.
 
 This command creates a personal DEV environment with a unique name that is derived from your username. It builds and pushes all in-repo service images (frontend, backend, admin, sessiongate) from your local checkout and deploys them along with all required infrastructure components.
 
-> [!NOTE] Update Personal DEV Environment 
+> [!NOTE] Update Personal DEV Environment
 > This command can be used to update your personal DEV environment as well. It will apply the latest changes to the infrastructure and services. Steps are cached, so it's quick and safe to re-run the entire environment setup.
 > If you only want to update individual aspects of the environment, follow the [partial setup](#partial-personal-dev-environment-setup) instructions.
 
@@ -138,6 +138,30 @@ To access the Maestro Azure Postgres DB run
 ## Observability
 
 By default, metrics from infra/management services are ingested into Azure Managed Prometheus (AMP).
+
+### Personal dev Kusto cluster
+
+The normal personal DEV environment (`DEPLOY_ENV=pers`) uses the shared dev Kusto cluster `hcp-dev-us-2` via the arobit forwarder, and alert events go nowhere (the alert Event Hub is not deployed for personal environments because data connections on the shared cluster could not be cleaned up reliably, see [PR #4614](https://github.com/Azure/ARO-HCP/pull/4614)).
+
+Engineers who want their own Kusto cluster use the `perk` environment (`DEPLOY_ENV=perk`). It is identical to `pers`, except that everything is ingested into a dedicated **personal Kusto cluster**: `kusto-pers-<regionShort>` (e.g. `kusto-pers-usw3cpla`) in the resource group `hcp-kusto-pers-<regionShort>`, using the `Dev(No SLA)_Standard_E2a_v4` SKU.
+
+Everything from your `perk` environments is routed to it:
+
+- **Alert events** (`MonitoringEvents.alertEvents`) and **AKS audit logs** (`ServiceLogs.rawAksEvents`) via each environment's EventHub data connections
+- **arobit service logs** via direct ingestion (`AllAroHcpLogs` and the legacy `ServiceLogs/HostedControlPlaneLogs` tables)
+
+Workflow:
+
+  ```bash
+  DEPLOY_ENV=perk make personal-kusto-create    # before the first env deploy
+  DEPLOY_ENV=perk make personal-dev-env         # repeat as often as needed
+  ```
+
+Deleting an environment (`make cleanup-entrypoint/Region`) does **not** delete the cluster's resource group; to tear the cluster down early, run the `Microsoft.Azure.ARO.HCP.Kusto.Delete` service pipeline:
+
+  ```bash
+  DEPLOY_ENV=perk ./templatize.sh perk -p Microsoft.Azure.ARO.HCP.Kusto.Delete -P run
+  ```
 
 ## Cleanup
 

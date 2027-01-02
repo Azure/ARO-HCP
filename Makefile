@@ -574,7 +574,7 @@ latest-services-override: $(YQ)
 #
 # One-Step Personal Dev Environment
 #
-ifeq ($(DEPLOY_ENV),$(filter $(DEPLOY_ENV),pers swft))
+ifeq ($(DEPLOY_ENV),$(filter $(DEPLOY_ENV),pers perk swft))
 ifdef USE_LATEST_IMAGES
 personal-dev-env: latest-services-override install-tools
 	$(MAKE) entrypoint/Region OVERRIDE_CONFIG_FILE=$(PERS_OVERRIDE_FILE)
@@ -617,7 +617,7 @@ dev-ci-privileged-local-run:
 #
 # Local Cluster Service Development Environment
 #
-ifeq ($(DEPLOY_ENV),$(filter $(DEPLOY_ENV),pers swft))
+ifeq ($(DEPLOY_ENV),$(filter $(DEPLOY_ENV),pers perk swft))
 local-pers-dev-env: personal-dev-env
 	@echo ""
 	@echo "===================================================================="
@@ -643,6 +643,18 @@ local-pers-dev-env:
 	$(error local-pers-dev-env: DEPLOY_ENV must be set to "pers" or "swft", not "$(DEPLOY_ENV)")
 endif
 .PHONY: local-pers-dev-env
+
+ifeq ($(DEPLOY_ENV),perk)
+PERS_REGION ?= westus3
+
+personal-kusto-create: install-tools
+	$(MAKE) entrypoint/PersonalKusto STEP_CACHE_DIR=""
+.PHONY: personal-kusto-create
+
+else
+personal-kusto-create:
+	$(error personal-kusto-create: DEPLOY_ENV must be set to "perk", not "$(DEPLOY_ENV)")
+endif
 
 ifeq ($(wildcard $(YQ)),$(YQ))
 entrypoints = $(shell $(YQ) '.entrypoints[] | .identifier | sub("Microsoft.Azure.ARO.HCP.", "")' topology.yaml )
