@@ -98,7 +98,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
           "exemplar": false,
@@ -1303,7 +1303,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "description": "Total number of Velero Backup custom resources",
           "fieldConfig": {
@@ -1364,7 +1364,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1381,7 +1381,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "description": "Backup CRs in non-terminal phases (New, InProgress, WaitingForPluginOperations)",
           "fieldConfig": {
@@ -1451,7 +1451,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1468,7 +1468,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "fieldConfig": {
             "defaults": {
@@ -1555,7 +1555,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1573,7 +1573,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "fieldConfig": {
             "defaults": {
@@ -1662,7 +1662,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1680,7 +1680,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "description": "Backup CR count by phase",
           "fieldConfig": {
@@ -1757,7 +1757,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1770,7 +1770,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1783,7 +1783,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1796,7 +1796,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1809,7 +1809,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1822,7 +1822,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1835,7 +1835,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1848,7 +1848,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1861,7 +1861,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1874,7 +1874,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1887,7 +1887,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
@@ -1939,7 +1939,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource_svc}"
+            "uid": "${datasource_hcp}"
           },
           "fieldConfig": {
             "defaults": {
@@ -2025,7 +2025,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource_svc}"
+                "uid": "${datasource_hcp}"
               },
               "editorMode": "code",
               "exemplar": false,
